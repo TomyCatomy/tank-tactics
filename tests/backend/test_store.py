@@ -12,7 +12,7 @@ from tank_tactics import database, game
 from tank_tactics.service import ServiceError
 from tank_tactics.store.dropped import ConnectionDropped
 
-from ..support import DAY, make_service, place, setup_game
+from ..support import DAY, make_service, place, setup_game, unclaim
 
 
 def test_a_failed_save_writes_nothing_and_the_store_keeps_working(db):
@@ -114,18 +114,29 @@ def _operations(store):
 
 
 def test_a_signed_in_players_requests_ask_for_no_more_than_they_need(db):
+    """Who owns a seat is known without asking the database."""
     svc, clock = make_service(db, session_ttl_days=1)
     token = svc.sign_in("sub-ann", "Ann")["token"]
-    seats = [svc.create_game("Ann")["token"] for _ in range(3)]
-    uid = svc.session_user(token).id
-    assert svc.link_seats(uid, seats) == 3
+    device = svc.new_device()["token"]
+    user = svc.session_user(token)
+    seats = [svc.create_game("Ann", sessions=[token, device]) for _ in range(3)]
+    svc.session_user(device)
 
     ran = _operations(svc.store)
-    assert svc.session_user(token).id == uid  # remembered
-    assert svc.link_seats(uid, seats + ["not a token"]) == 0  # nothing left to link
-    svc.create_game("Ann", user_id=uid)
-    assert ran == ["unlinked_seats", "save"]
+    assert svc.session_user(token).id == user.id  # remembered
+    for seat in seats:
+        assert svc.authenticate(seat["game_id"], seat["token"], [device, token]) == seat["player_id"]
+    tokens = [seat["token"] for seat in seats]
+    assert svc.seat_owners([token, device], tokens) == ["yours"] * 3
+    assert svc.link_seats(user, tokens + ["not a token"]) == 0  # nothing to link
+    svc.join_game(seats[0]["game_id"], "Ann's 2nd seat", sessions=[token, device])  # on the device account
+    assert ran == ["save"]
     svc.store.close()
+
+
+def _owners_match(svc) -> None:
+    """The owners in memory are the database's."""
+    assert svc.store.owner_index() == svc.seat_index._owners
 
 
 def test_remembered_sessions_end_with_the_session(db):
@@ -168,13 +179,18 @@ def test_writes_run_twice_apply_once(db):
     svc, clock = make_service(db, action_rate_per_second=100)
     _lose_first_replies(svc.store)
 
-    user = svc.sign_in("sub-ann", "Ann")
-    uid = user["user"]["id"]
-    host = svc.create_game("Ann", {"jury": {"enabled": True}})
+    host = svc.create_game("Ann", {"jury": {"enabled": True}})  # with a new device account
     gid, a = host["game_id"], host["player_id"]
-    b = svc.join_game(gid, "Bob")["player_id"]
+    bob = svc.join_game(gid, "Bob")
+    b = bob["player_id"]
     c = svc.join_game(gid, "Cat")["player_id"]
-    assert svc.link_seats(uid, [host["token"]]) == 1
+    user = svc.sign_in("sub-ann", "Ann", [host["session"]])  # moves the host's seat to the account
+    uid = user["user"]["id"]
+    assert [g["player_id"] for g in svc.user_games(uid)] == [a]
+    svc.take_seat(gid, bob["token"], [svc.new_device()["token"]])  # Bob's link, opened on another device
+    old = svc.join_game(gid, "Old")
+    unclaim(svc, gid, old["player_id"])
+    assert svc.link_seats(svc.session_user(old["session"]), [old["token"]]) == 1
     claimed = svc.claim_seat(gid, uid)
     svc.start_game(gid, a)
     svc.remove_player(gid, a, c)
@@ -186,7 +202,8 @@ def test_writes_run_twice_apply_once(db):
     assert svc.store.load_game(gid) == svc.games[gid]
     assert [m.text for m in svc.store.load_messages(gid)] == ["once"]
     assert svc.store.token_index(gid) == svc.tokens
-    assert svc.authenticate(gid, fresh["token"]) == a and claimed["token"] != fresh["token"]
+    assert svc.authenticate(gid, fresh["token"], [user["token"]]) == a and claimed["token"] != fresh["token"]
+    _owners_match(svc)
     svc.store.close()
 
 

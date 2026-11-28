@@ -149,8 +149,16 @@ class Server:
 
 
 class Seat:
+    """A player's credentials. ``session``: the device account the server made for the seat (every
+    seat belongs to an account, and its token only works with that account's session)."""
+
     def __init__(self, creds: dict, name: str):
         self.game_id, self.id, self.token, self.name = creds["game_id"], creds["player_id"], creds["token"], name
+        self.session: str | None = creds.get("session")
+
+    def auth(self) -> dict:
+        """The WebSocket's first message for this seat."""
+        return {"type": "auth", "token": self.token, "sessions": [self.session] if self.session else []}
 
 
 # -- scenario context --------------------------------------------------------------------
@@ -192,6 +200,8 @@ class T:
         headers = kw.pop("headers", {})
         if token:
             headers["Authorization"] = f"Bearer {token}"
+        if isinstance(seat, Seat) and seat.session:
+            headers.setdefault("X-Session", seat.session)
         r = srv.http.request(method, path, headers=headers, **kw)
         if r.status_code >= 500:
             self.fail(f"server error {r.status_code} on {method} {path} body={str(kw)[:160]!r}: {r.text[:160]}")
@@ -888,7 +898,7 @@ def fog_off_shows_everything(t: T):
 def websocket_pushes_are_redacted_too(t: T):
     a, b, c = t.game(3, {"fog_of_war": "alliance", "start": {"ap": 5}})
     with ws_connect(f"{t.srv.ws_url}/ws/{a.game_id}", open_timeout=5) as ws:
-        ws.send(json.dumps({"type": "auth", "token": c.token}))
+        ws.send(json.dumps(c.auth()))
         first = json.loads(ws.recv(timeout=5))
         t.eq(first["type"], "state", "first push")
         t.good(t.act(a, "give_ap", target_id=b.id, amount=3), "secret gift")
@@ -1100,8 +1110,8 @@ def websocket_protocol(t: T):
         bad_auth(msg, what)
 
     with ws_connect(uri, open_timeout=5) as w1, ws_connect(uri, open_timeout=5) as w2:
-        w1.send(json.dumps({"type": "auth", "token": a.token}))
-        w2.send(json.dumps({"type": "auth", "token": b.token}))
+        w1.send(json.dumps(a.auth()))
+        w2.send(json.dumps(b.auth()))
         s1, s2 = json.loads(w1.recv(timeout=5)), json.loads(w2.recv(timeout=5))
         t.eq((s1["state"]["viewer_id"], s2["state"]["viewer_id"]), (a.id, b.id), "each socket gets its own view")
         w1.send("ping")
@@ -1120,14 +1130,52 @@ def websocket_for_unknown_game(t: T):
 
 
 @scenario("protocol")
+def a_seat_only_opens_for_its_account(t: T):
+    a, b = t.game(2)
+    path = f"/api/games/{a.game_id}/state"
+    t.err(t.req("GET", path, a.token), 403, "account_required", "seat token without a session")
+    t.err(t.req("GET", path, a.token, headers={"X-Session": b.session}), 403, "account_required",
+          "seat token with another device's session")
+    t.err(t.req("POST", f"/api/games/{a.game_id}/action", a.token, headers={"X-Session": b.session},
+                json={"type": "upgrade"}), 403, "account_required", "act with another device's session")
+    t.eq(t.view(a)["viewer_id"], a.id, "the seat's own session opens it")
+    with ws_connect(f"{t.srv.ws_url}/ws/{a.game_id}", open_timeout=5) as ws:
+        ws.send(json.dumps({"type": "auth", "token": a.token, "sessions": [b.session]}))
+        got = json.loads(ws.recv(timeout=5))
+        t.eq((got.get("type"), got.get("error", {}).get("code")), ("error", "account_required"),
+             "WS with another device's session")
+
+
+@scenario("protocol")
+def a_rejoin_link_moves_the_tank(t: T):
+    a, b = t.game(2)
+    phone = t.good(t.req("POST", "/api/auth/device"), "a new device account").json()["token"]
+    with ws_connect(f"{t.srv.ws_url}/ws/{a.game_id}", open_timeout=5) as ws:
+        ws.send(json.dumps(a.auth()))
+        t.eq(json.loads(ws.recv(timeout=5)).get("type"), "state", "the old device is watching")
+        r = t.good(t.req("POST", f"/api/games/{a.game_id}/take", a.token, headers={"X-Session": phone}),
+                   "open the rejoin link on another device")
+        t.eq(r.json()["token"], a.token, "the link itself keeps working")
+        got = json.loads(ws.recv(timeout=5))
+        t.eq(got.get("error", {}).get("code"), "seat_moved", "the old device's socket is told")
+    t.err(t.req("GET", f"/api/games/{a.game_id}/state", a), 403, "account_required", "the old device after the move")
+    a.session = phone
+    t.eq(t.view(a)["viewer_id"], a.id, "the new device opens it")
+    t.good(t.act(a, "upgrade"), "and plays it")
+    t.eq(t.view(b)["viewer_id"], b.id, "other seats untouched")
+
+
+@scenario("protocol")
 def accounts_are_off_without_a_client_id(t: T):
     t.eq(t.req("GET", "/api/auth/config").json().get("google_client_id"), None, "sign-in off by default")
     r = t.req("POST", "/api/auth/google", json={"credential": "x"})
     t.ok(400 <= r.status_code < 500, f"sign-in while disabled: {r.status_code}")
     for method, path in (("GET", "/api/me"), ("GET", "/api/me/games"), ("POST", "/api/me/games/abc/claim")):
         t.err(t.req(method, path), 401, "unauthorized", f"{path} without a session")
-    t.err(t.req("POST", "/api/games", "expired-session", json={"name": "A"}), 401, "unauthorized",
-          "create with an invalid session")
+    # An unknown session is ignored: the seat goes to a new device account (NOTES.md 23, 42).
+    r = t.good(t.req("POST", "/api/games", headers={"X-Session": "expired-session"}, json={"name": "A"}),
+               "create with an invalid session")
+    t.ok(r.json().get("session"), "a new device account's session comes back")
 
 
 @scenario("protocol")
@@ -1482,6 +1530,11 @@ class Browser:
 
 
 def open_seat(t: T, pg, seat: Seat):
+    """Open the seat's rejoin link as the seat's own device (its device account), so the link
+    doesn't move the tank away from the harness's HTTP requests."""
+    if seat.session:
+        pg.goto(f"{t.srv.url}/api/defaults")  # on the site, without running the app
+        pg.evaluate("s => localStorage.setItem('tt.device', JSON.stringify({token: s, user: null}))", seat.session)
     pg.goto(f"{t.srv.url}/#/g/{seat.game_id}?t={seat.token}")
     pg.wait_for_selector(".game-code")
 

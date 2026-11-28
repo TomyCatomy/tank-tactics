@@ -1,14 +1,21 @@
-"""FastAPI dependencies: the game service, the authenticated player, and the
-signed-in account (for the optional Google sign-in)."""
+"""FastAPI dependencies: the game service, the authenticated player, and the caller's
+accounts.
+
+A seat request carries two secrets: the seat token (``Authorization: Bearer``) and
+the caller's session tokens (``X-Session``, comma-separated: the device account's
+and, when signed in, the Google one's). The seat only opens for its owner's session.
+Account endpoints (``/api/me...``) take their session as ``Authorization: Bearer``.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Annotated
 
-from fastapi import Depends, Request
+from fastapi import Depends, Header, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from ..service import GameService, ServiceError
+from ..errors import ServiceError
+from ..service import GameService
 from ..store import User
 
 _bearer = HTTPBearer(auto_error=False, description="The player token returned by create/join.")
@@ -31,13 +38,27 @@ class PlayerContext:
     player_id: str
 
 
-def current_player(
-    game_id: str,
-    service: ServiceDep,
-    creds: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
-) -> PlayerContext:
-    """The player whose ``Authorization: Bearer <token>`` belongs to ``game_id`` (401 otherwise)."""
-    player_id = service.authenticate(game_id, creds.credentials if creds else None)
+def session_tokens(
+    x_session: Annotated[str | None, Header(description="The caller's session tokens, comma-separated.")] = None,
+) -> list[str]:
+    return [t.strip() for t in (x_session or "").split(",") if t.strip()][:8]
+
+
+SessionsDep = Annotated[list[str], Depends(session_tokens)]
+
+
+def seat_token(creds: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)]) -> str | None:
+    return creds.credentials if creds else None
+
+
+SeatTokenDep = Annotated[str | None, Depends(seat_token)]
+
+
+def current_player(game_id: str, service: ServiceDep, token: SeatTokenDep, sessions: SessionsDep) -> PlayerContext:
+    """The player whose ``Authorization: Bearer <token>`` belongs to ``game_id`` (401
+    otherwise), played by the account that owns the seat (403 ``account_required`` or
+    ``google_account_required`` otherwise)."""
+    player_id = service.authenticate(game_id, token, sessions)
     return PlayerContext(service, game_id, player_id)
 
 
@@ -61,14 +82,3 @@ def current_user(service: ServiceDep, token: SessionTokenDep) -> User:
 UserDep = Annotated[User, Depends(current_user)]
 
 
-def optional_user(
-    service: ServiceDep,
-    creds: Annotated[HTTPAuthorizationCredentials | None, Depends(_session_bearer)],
-) -> User | None:
-    """The signed-in account if a session token was sent, else None. A token that was
-    sent but has expired is still a 401, so the client notices instead of the player
-    silently getting an unlinked seat."""
-    return service.session_user(creds.credentials) if creds else None
-
-
-OptionalUserDep = Annotated[User | None, Depends(optional_user)]

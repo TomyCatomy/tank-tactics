@@ -1,4 +1,4 @@
-// Local storage: per-device convenience only (a seat token can be re-shared with its rejoin link).
+// Local storage: the device's account session, saved seats and preferences.
 // Every access is guarded: storage can be unavailable, and the session still works until reload.
 
 function read(key, fallback) {
@@ -80,8 +80,8 @@ export const saved = {
 };
 
 /**
- * The optional Google sign-in session: {token, user}. It only identifies the account (to list
- * and claim seats, and to link new seats); game requests keep using the seat tokens in `saved`.
+ * The optional Google sign-in session: {token, user}. A seat on the Google account only opens
+ * with it; the account endpoints (list and claim seats) take it too.
  */
 export const account = {
   get: () => read('tt.session', null),
@@ -89,6 +89,20 @@ export const account = {
   clear: () => write('tt.session', undefined),
   token() { return this.get()?.token || null; },
 };
+
+/**
+ * This device's own anonymous account: {token, user}. Every seat belongs to an account, and a
+ * seat token only works together with a session of the account that owns it. Seats made while
+ * not signed in are on this one; signing in moves them to the Google account.
+ */
+export const device = {
+  get: () => read('tt.device', null),
+  set: (v) => write('tt.device', v),
+  token() { return this.get()?.token || null; },
+};
+
+/** The session tokens to send with every seat request (X-Session): the device's and, if signed in, Google's. */
+export const sessionTokens = () => [account.token(), device.token()].filter(Boolean);
 
 /**
  * Forget everything this site stored on the device (signing out): saved seats, the session and

@@ -1,13 +1,14 @@
 // The open game: its WebSocket, the latest per-viewer state from the server, and UI state.
 // The server is the source of truth: the client only renders what it sends and posts intents.
-import { api } from '../api.js';
+import { api, ensureDevice } from '../api.js';
 import { $, h, messageCard } from '../dom.js';
 import { fmtDur, isolate, last } from '../format.js';
 import { notify, toast } from '../notify.js';
 import { route } from '../router.js';
-import { saved } from '../storage.js';
+import { saved, sessionTokens } from '../storage.js';
 import { cachedView, forgetOtherSeats, forgetView, rememberView } from '../views.js';
 import { trackUnread } from './chat.js';
+import { isOwnerError, showElsewhere } from './elsewhere.js';
 import { notificationFor } from './events.js';
 import { render, renderConnectionBadge } from './view.js';
 
@@ -63,7 +64,11 @@ function connect(session) {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const ws = new WebSocket(`${proto}://${location.host}/ws/${encodeURIComponent(session.gid)}`);
   session.ws = ws;
-  ws.onopen = () => ws.send(JSON.stringify({ type: 'auth', token: session.token }));
+  // The seat token, and this device's sessions: a seat only opens for the account that owns it.
+  ws.onopen = async () => {
+    await ensureDevice().catch(() => { });
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'auth', token: session.token, sessions: sessionTokens() }));
+  };
   ws.onmessage = (ev) => {
     if (session.stopped || session.ws !== ws) return;
     let msg;
@@ -77,6 +82,7 @@ function connect(session) {
       if (session.resetting) return; // our own reset closing this socket; replaceToken reconnects
       session.stopped = true;
       forgetView(session.token);
+      if (isOwnerError(msg.error.code)) { showElsewhere(session.gid, session.token, msg.error); return; }
       if (saved.dropSeat(session.gid, session.token)) { route(); return; } // continue as another local seat
       $('#topbar-game').replaceChildren();
       $('#topbar-info').replaceChildren();
@@ -121,13 +127,18 @@ export async function refresh() {
 
 /** POST to this game as the current seat; errors become a toast. Returns whether it worked. */
 export async function post(path, body) {
+  const session = G;
   try {
-    const { gid, token } = G; // the session may close while the request is out (leaving does that)
+    const { gid, token } = session; // the session may close while the request is out (leaving does that)
     await api('POST', `/api/games/${gid}/${path}`, body, token);
     forgetOtherSeats(gid, token); // what they last saw no longer holds
     return true;
   } catch (e) {
-    toast(e.message, 'error');
+    if (isOwnerError(e.code) && !session.stopped) { // the seat went to another device meanwhile
+      forgetView(session.token);
+      stopGame();
+      showElsewhere(session.gid, session.token, e);
+    } else toast(e.message, 'error');
     return false;
   }
 }

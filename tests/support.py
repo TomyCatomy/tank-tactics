@@ -8,12 +8,15 @@ from __future__ import annotations
 import random
 from typing import Any
 
+from sqlalchemy import update
+
 from tank_tactics import game
 from tank_tactics.api.google import GoogleIdentity, InvalidGoogleToken
 from tank_tactics.config import GameConfig, ServerConfig
 from tank_tactics.database import make_engine
 from tank_tactics.service import GameService
 from tank_tactics.store import Store
+from tank_tactics.store.schema import PlayerRow
 
 T0 = 999_960.0  # a round minute: scheduled events (AP ticks, the time limit) fall on whole minutes
 DAY = 86_400
@@ -97,6 +100,34 @@ def place(svc: GameService, gid: str, positions: dict[str, tuple[int, int]]) -> 
         pl = game.get_player(s, pid)
         pl.x, pl.y = x, y
     svc.store.save(s)
+
+
+# -- seats and accounts ------------------------------------------------------------------
+
+def sessions_of(p: dict, *more: str | None) -> list[str]:
+    """The session tokens to play a seat with: the device account ``create``/``join``
+    made for it (``p["session"]``, when the caller sent none), plus ``more``."""
+    return [s for s in (p.get("session"), *more) if s]
+
+
+def seat_auth(p: dict, *more: str | None) -> dict[str, str]:
+    """HTTP headers to act as the seat in ``p`` (credentials from create/join)."""
+    headers = {"Authorization": f"Bearer {p['token']}"}
+    if sessions_of(p, *more):
+        headers["X-Session"] = ", ".join(sessions_of(p, *more))
+    return headers
+
+
+def ws_auth(p: dict, *more: str | None) -> dict[str, Any]:
+    """The WebSocket's first message, to watch the game as the seat in ``p``."""
+    return {"type": "auth", "token": p["token"], "sessions": sessions_of(p, *more)}
+
+
+def unclaim(svc: GameService, game_id: str, player_id: str) -> None:
+    """Make a seat as old ones are: on no account (from before device accounts)."""
+    with svc.store.engine.begin() as conn:
+        conn.execute(update(PlayerRow).where(PlayerRow.id == player_id).values(user_id=None))
+    svc.seat_index.set(game_id, player_id, None)
 
 
 # -- Google sign-in ------------------------------------------------------------------------

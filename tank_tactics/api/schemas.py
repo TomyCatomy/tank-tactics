@@ -75,11 +75,13 @@ class ChatRequest(_Body):
 
 
 class Credentials(BaseModel):
-    """Returned once on create/join. The token is the player's secret: keep it."""
+    """Returned once on create/join. The token is the player's secret: keep it. ``session``:
+    a new device account's session token, for a caller that sent none (send it as ``X-Session``)."""
 
     game_id: str
     player_id: str
     token: str
+    session: str | None = None
 
 
 class GameInfo(BaseModel):
@@ -104,8 +106,6 @@ class MessageOut(BaseModel):
 class Ok(BaseModel):
     ok: bool = True
 
-
-# -- accounts -------------------------------------------------------------------------
 
 class AuthConfig(BaseModel):
     google_client_id: str | None  # None = Google sign-in is off
@@ -135,7 +135,7 @@ class UserOut(BaseModel):
 
 
 class SignedIn(BaseModel):
-    """Returned once on sign-in. The token is the session secret: keep it."""
+    """Returned once on sign-in (or on making a device account). The token is the session secret."""
 
     token: str
     user: UserOut

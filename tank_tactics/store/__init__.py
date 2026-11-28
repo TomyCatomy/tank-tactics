@@ -9,11 +9,12 @@ from __future__ import annotations
 
 from .accounts import AccountStore
 from .games import GameStore
-from .records import Message, Seat, User, hash_token
+from .records import Message, Owner, Seat, User, hash_token
+from .seats import SeatStore
 
 
-class Store(GameStore, AccountStore):
+class Store(GameStore, AccountStore, SeatStore):
     """Everything the service reads and writes."""
 
 
-__all__ = ["Message", "Seat", "Store", "User", "hash_token"]
+__all__ = ["Message", "Owner", "Seat", "Store", "User", "hash_token"]

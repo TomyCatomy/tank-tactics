@@ -7,8 +7,8 @@ from fastapi import APIRouter, Request
 
 from ... import game, recurrence
 from ...config import GameConfig
-from ...service import ServiceError
-from ..deps import OptionalUserDep, PlayerDep, ServiceDep
+from ...errors import ServiceError
+from ..deps import PlayerDep, SeatTokenDep, ServiceDep, SessionsDep
 from ..schemas import CreateGameRequest, Credentials, GameInfo, JoinRequest, SchedulePreview, SchedulePreviewRequest
 
 router = APIRouter(prefix="/api", tags=["games"])
@@ -34,10 +34,11 @@ def schedule_preview(body: SchedulePreviewRequest, service: ServiceDep, request:
 
 
 @router.post("/games", status_code=201)
-def create_game(body: CreateGameRequest, service: ServiceDep, user: OptionalUserDep) -> Credentials:
-    """Create a game; the caller becomes its host. With a session token (optional),
-    the seat is linked to the signed-in account."""
-    return Credentials(**service.create_game(body.name, body.config, user.id if user else None))
+def create_game(body: CreateGameRequest, service: ServiceDep, sessions: SessionsDep) -> Credentials:
+    """Create a game; the caller becomes its host. The seat goes to the caller's account
+    (``X-Session``), the Google one if signed in; without one, to a new device account
+    whose session comes back as ``session``."""
+    return Credentials(**service.create_game(body.name, body.config, sessions))
 
 
 @router.get("/games/{game_id}")
@@ -47,10 +48,11 @@ def game_info(game_id: str, service: ServiceDep) -> GameInfo:
 
 
 @router.post("/games/{game_id}/join", status_code=201)
-def join_game(game_id: str, body: JoinRequest, service: ServiceDep, user: OptionalUserDep) -> Credentials:
-    """Join a game that hasn't started yet. With a session token (optional), the seat
-    is linked to the signed-in account, which can hold one seat per game."""
-    return Credentials(**service.join_game(game_id, body.name, user.id if user else None))
+def join_game(game_id: str, body: JoinRequest, service: ServiceDep, sessions: SessionsDep) -> Credentials:
+    """Join a game that hasn't started yet. The seat goes to the caller's account, as on
+    create. A Google account holds one seat per game: a second goes to the device's
+    account if its session is sent too (debug local seats), else it is a 409."""
+    return Credentials(**service.join_game(game_id, body.name, sessions))
 
 
 @router.get("/games/{game_id}/state")
@@ -62,6 +64,13 @@ def game_state(player: PlayerDep) -> dict[str, Any]:
 @router.post("/games/{game_id}/reset-link")
 def reset_link(player: PlayerDep) -> Credentials:
     """Replace the caller's seat token, so every older copy of it (rejoin links, other
-    devices) stops working, and their live connections are closed. The seat is unlinked
-    from any account; post the new token to ``/api/me/seats/link`` to link it again."""
+    devices) stops working, and their live connections are closed. The seat stays on its account."""
     return Credentials(**player.service.reset_seat_token(player.game_id, player.player_id))
+
+
+@router.post("/games/{game_id}/take")
+def take_seat(game_id: str, service: ServiceDep, token: SeatTokenDep, sessions: SessionsDep) -> Credentials:
+    """Move the seat whose token this is to the caller's account (opening a rejoin link
+    does this): the device that had it loses it. A seat on a Google account can't be
+    moved (403 ``google_account_required``): sign in to that account instead."""
+    return Credentials(**service.take_seat(game_id, token, sessions))

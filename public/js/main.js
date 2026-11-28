@@ -1,6 +1,7 @@
 // Tank Tactics client entry point. Plain JS modules, no build step.
 // The server is the source of truth: the client only renders the per-viewer state the server
 // sends and posts intents back. Never trust anything here.
+import { ensureDevice } from './api.js';
 import { forgetOtherAccountsSeats } from './auth.js';
 import { $ } from './dom.js';
 import { chatOnScreen, phoneLobby, renderChat } from './game/chat.js';
@@ -42,7 +43,17 @@ const DISCORD_OUTCOMES = {
 const discordOutcome = DISCORD_OUTCOMES[new URLSearchParams(location.search).get('discord')];
 if (location.search) history.replaceState(null, '', location.pathname + location.hash);
 
-// Before showing anything: games on a Google account stay off sessions that aren't signed in to it.
+// ----- Another tab signed in or out (signing out clears all storage), or replaced this device's account:
+// what this tab holds belongs to the old sessions, so start again with the new ones. A first device account
+// (no old value) changes nothing here: this tab simply uses it from now on.
+window.addEventListener('storage', (e) => {
+  if (e.storageArea !== localStorage) return;
+  if (e.key === null || e.key === 'tt.session' || (e.key === 'tt.device' && e.oldValue !== null)) location.reload();
+});
+
+// Before showing anything: this device needs its own account to play, and games on another account (another
+// device's, or a Google account not signed in here) leave the device.
+await ensureDevice().catch(() => { });
 await forgetOtherAccountsSeats().catch(() => { });
 window.addEventListener('hashchange', route);
 route();

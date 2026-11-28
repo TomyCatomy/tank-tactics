@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from ..game import ActionType
-from ..service import ServiceError
+from ..errors import ServiceError
 
 log = logging.getLogger("tank_tactics")
 

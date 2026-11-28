@@ -8,15 +8,15 @@ from starlette.websockets import WebSocketDisconnect
 
 from tank_tactics.config import GameConfig
 
+from ..support import seat_auth, sessions_of
+
 SURROGATE = "bad\ud800name"
 BAD_WEBHOOK = f"https://discord.com/api/webhooks/1/{SURROGATE}"
 
 
-def post_raw(client, path: str, body: dict, token: str | None = None):
+def post_raw(client, path: str, body: dict, seat: dict | None = None):
     """Send ``body`` with its JSON escapes intact; httpx can't encode lone surrogates itself."""
-    headers = {"Content-Type": "application/json"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
+    headers = {"Content-Type": "application/json", **(seat_auth(seat) if seat else {})}
     return client.post(path, content=json.dumps(body).encode(), headers=headers)
 
 
@@ -49,7 +49,7 @@ def test_chat_rejects_surrogate_text(api):
     host, _ = host_and_guest(client)
     gid = host["game_id"]
     for text in ("\ud800", SURROGATE):
-        assert_bad_request(post_raw(client, f"/api/games/{gid}/chat", {"text": text}, host["token"]))
+        assert_bad_request(post_raw(client, f"/api/games/{gid}/chat", {"text": text}, host))
     assert svc.visible_messages(gid, host["player_id"]) == []
 
 
@@ -58,7 +58,7 @@ def test_valid_unicode_is_still_accepted(api):
     r = client.post("/api/games", json={"name": "🙂 Tänk 坦克"})
     assert r.status_code == 201
     host = r.json()
-    r = post_raw(client, f"/api/games/{host['game_id']}/chat", {"text": "🙂 坦克"}, host["token"])
+    r = post_raw(client, f"/api/games/{host['game_id']}/chat", {"text": "🙂 坦克"}, host)
     assert r.status_code == 201 and r.json()["text"] == "🙂 坦克"
 
 
@@ -69,9 +69,9 @@ def test_webhook_with_surrogate_is_rejected(api):
 
     host, _ = host_and_guest(client)
     gid = host["game_id"]
-    r = post_raw(client, f"/api/games/{gid}/config", {"config": config}, host["token"])
+    r = post_raw(client, f"/api/games/{gid}/config", {"config": config}, host)
     assert_bad_request(r, "invalid_config")
-    state = client.get(f"/api/games/{gid}/state", headers={"Authorization": f"Bearer {host['token']}"})
+    state = client.get(f"/api/games/{gid}/state", headers=seat_auth(host))
     assert state.status_code == 200
 
 
@@ -83,8 +83,8 @@ def test_game_saved_with_a_bad_webhook_still_loads():
 def test_surrogate_ids_are_rejected_in_an_active_game(api):
     client, _, _ = api
     host, guest = host_and_guest(client, {"jury": {"enabled": True}})
-    gid, token = host["game_id"], host["token"]
-    assert client.post(f"/api/games/{gid}/start", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+    gid = host["game_id"]
+    assert client.post(f"/api/games/{gid}/start", headers=seat_auth(host)).status_code == 200
     for path, body in (
         ("action", {"type": "shoot", "target_id": SURROGATE}),
         ("action", {"type": "give_ap", "target_id": SURROGATE, "amount": 1}),
@@ -93,7 +93,7 @@ def test_surrogate_ids_are_rejected_in_an_active_game(api):
         ("remove", {"player_id": SURROGATE}),
         ("chat", {"to_id": SURROGATE, "text": "hi"}),
     ):
-        r = post_raw(client, f"/api/games/{gid}/{path}", body, token)
+        r = post_raw(client, f"/api/games/{gid}/{path}", body, host)
         assert 400 <= r.status_code < 500, f"{path} {body}: {r.status_code}"
         r.json()  # the error body itself must be encodable
 
@@ -103,7 +103,7 @@ def test_websocket_closes_4401_on_malformed_token(api, token, caplog):
     client, _, _ = api
     host, _ = host_and_guest(client)
     with client.websocket_connect(f"/ws/{host['game_id']}") as ws:
-        ws.send_text(json.dumps({"type": "auth", "token": token}))
+        ws.send_text(json.dumps({"type": "auth", "token": token, "sessions": sessions_of(host)}))
         msg = ws.receive_json()
         assert msg["type"] == "error" and msg["error"]["code"] == "unauthorized"
         with pytest.raises(WebSocketDisconnect) as closed:

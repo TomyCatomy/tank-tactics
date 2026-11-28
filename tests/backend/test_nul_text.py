@@ -15,7 +15,7 @@ from tank_tactics.config import ConfigError, GameConfig, is_storable_text
 
 from tank_tactics.service import ServiceError
 
-from ..support import fake_google_verifier, make_service
+from ..support import fake_google_verifier, make_service, seat_auth
 
 NUL = "nul\u0000byte"
 
@@ -62,7 +62,7 @@ def test_chat_with_nul_is_rejected(stored):
     host = lobby(client)
     gid = host["game_id"]
     for text in (NUL, "\u0000"):
-        assert_bad_request(client.post(f"/api/games/{gid}/chat", json={"text": text}, headers=bearer(host["token"])))
+        assert_bad_request(client.post(f"/api/games/{gid}/chat", json={"text": text}, headers=seat_auth(host)))
     assert svc.store.load_messages(gid) == []
 
 
@@ -77,7 +77,7 @@ def test_config_text_with_nul_is_rejected(stored, patch):
     assert_bad_request(client.post("/api/games", json={"name": "Ann", "config": patch}), "invalid_config")
     host = lobby(client)
     gid = host["game_id"]
-    r = client.post(f"/api/games/{gid}/config", json={"config": patch}, headers=bearer(host["token"]))
+    r = client.post(f"/api/games/{gid}/config", json={"config": patch}, headers=seat_auth(host))
     assert_bad_request(r, "invalid_config")
     assert svc.store.load_game(gid).config == GameConfig()
 
@@ -95,7 +95,7 @@ def test_ids_and_tokens_with_nul_are_not_found(stored):
     session = client.post("/api/auth/google", json={"credential": "good:sub-ann:Ann"}).json()["token"]
     assert client.post("/api/me/games/nul%00byte/claim", headers=bearer(session)).status_code == 404
     r = client.post("/api/me/seats/link", json={"tokens": [NUL, host["token"]]}, headers=bearer(session))
-    assert r.status_code == 200 and r.json()["linked"] == 1
+    assert r.status_code == 200 and r.json()["linked"] == 0  # already on the device account it was made with
 
 
 def test_google_name_with_nul_is_cleaned(stored):

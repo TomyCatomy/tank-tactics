@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 
 def hash_token(token: str) -> str:
@@ -25,8 +25,19 @@ class Message:
 
 @dataclass
 class User:
+    """An account: from "Sign in with Google" (``google``), or a device's own anonymous
+    one, which a device that isn't signed in plays with."""
+
     id: str
     name: str
+    google: bool = True
+
+
+class Owner(NamedTuple):
+    """The account a seat belongs to."""
+
+    user_id: str
+    google: bool
 
 
 @dataclass

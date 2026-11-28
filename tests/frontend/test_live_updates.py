@@ -7,7 +7,7 @@ import time
 import httpx
 import pytest
 
-from ..support import make_service
+from ..support import make_service, seat_auth
 from .conftest import LiveServer
 from .test_ui import create_game, open_as, phone_page
 
@@ -28,7 +28,7 @@ FAST = {"debug": {"fast_ticks": True, "tick_seconds": 1}}
 
 def start(server, host) -> None:
     with httpx.Client(base_url=server.url) as c:
-        r = c.post(f"/api/games/{host['game_id']}/start", headers={"Authorization": f"Bearer {host['token']}"})
+        r = c.post(f"/api/games/{host['game_id']}/start", headers=seat_auth(host))
         assert r.status_code == 200, r.text
 
 
@@ -36,7 +36,7 @@ def wait_for_ticks(server, player, ticks: int) -> None:
     """Wait until `player` has received `ticks` AP ticks (each one a state push to every client)."""
     with httpx.Client(base_url=server.url) as c:
         for _ in range(100):
-            st = c.get(f"/api/games/{player['game_id']}/state", headers={"Authorization": f"Bearer {player['token']}"}).json()
+            st = c.get(f"/api/games/{player['game_id']}/state", headers=seat_auth(player)).json()
             if next(p["ap"] for p in st["players"] if p["id"] == st["viewer_id"]) >= ticks:
                 return
             time.sleep(0.2)
@@ -95,7 +95,7 @@ def test_hebrew_names_and_chat_read_right_to_left(server, page):
     start(server, host)
     with httpx.Client(base_url=server.url) as c:
         r = c.post(f"/api/games/{host['game_id']}/chat", json={"to_id": None, "text": "שלום לכולם!"},
-                   headers={"Authorization": f"Bearer {dana['token']}"})
+                   headers=seat_auth(dana))
         assert r.status_code == 201, r.text
     open_as(page, server, host)
     page.get_by_role("tab", name="Chat").click()

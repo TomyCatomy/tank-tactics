@@ -32,8 +32,6 @@ class GameRow(Base):
 
 class PlayerRow(Base):
     __tablename__ = "players"
-    # One seat per account per game. NULLs (anonymous players) never collide.
-    __table_args__ = (Index("players_game_user", "game_id", "user_id", unique=True),)
 
     id: Mapped[str] = mapped_column(primary_key=True)
     game_id: Mapped[str] = mapped_column(ForeignKey("games.id"), index=True)
@@ -50,7 +48,9 @@ class PlayerRow(Base):
     died_at: Mapped[float | None]
     joined_jury_at: Mapped[float | None]
     token_hash: Mapped[str] = mapped_column(unique=True)  # SHA-256 of the player's secret token
-    # The signed-in account that owns this seat, if any. Never part of a game view.
+    # The account (Google or a device's) that owns this seat; None only for seats from
+    # before device accounts, until one claims it. A Google account holds at most one
+    # seat per game, which the service enforces. Never part of a game view.
     user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), index=True)
 
 
@@ -67,13 +67,14 @@ class SeatTokenRow(Base):
 
 
 class UserRow(Base):
-    """An account from "Sign in with Google". Only the stable Google subject id and a
-    display name are kept; no email address or other profile data is stored."""
+    """An account: from "Sign in with Google", or a device's anonymous one (no Google
+    subject, no name). Only the stable Google subject id and a display name are kept;
+    no email address or other profile data is stored."""
 
     __tablename__ = "users"
 
     id: Mapped[str] = mapped_column(primary_key=True)
-    google_sub: Mapped[str] = mapped_column(unique=True)
+    google_sub: Mapped[str | None] = mapped_column(unique=True)
     name: Mapped[str]
     created_at: Mapped[float]
 

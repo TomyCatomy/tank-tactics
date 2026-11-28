@@ -13,7 +13,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from tank_tactics import telemetry
 from tank_tactics.api import create_app
 
-from ..support import make_service, setup_game
+from ..support import make_service, seat_auth, setup_game, ws_auth
 
 
 def test_off_without_an_endpoint():
@@ -62,11 +62,11 @@ def test_spans_and_logs_carry_no_tokens_or_bodies(instrumented):
     client, _, spans, _, logs = instrumented
     host = client.post("/api/games", json={"name": "Secret Name"}).json()
     sent = client.post(f"/api/games/{host['game_id']}/chat", json={"text": "hidden words"},
-                       headers={"Authorization": f"Bearer {host['token']}"})
+                       headers=seat_auth(host))
     assert sent.status_code == 201
     dumped = json.dumps([dict(s.attributes or {}) for s in spans.get_finished_spans()])
     dumped += json.dumps([str(r.log_record.body) for r in logs.get_finished_logs()])
-    for secret in (host["token"], "Secret Name", "hidden words"):
+    for secret in (host["token"], host["session"], "Secret Name", "hidden words"):
         assert secret not in dumped
 
 
@@ -75,7 +75,7 @@ def test_game_metrics(instrumented):
     gid, _, creds = setup_game(svc)
     client.post("/api/games", json={"name": "Lobby host"})
     with client.websocket_connect(f"/ws/{gid}") as ws:
-        ws.send_json({"type": "auth", "token": creds[0]["token"]})
+        ws.send_json(ws_auth(creds[0]))
         assert ws.receive_json()["type"] == "state"
         points = _metrics(reader)
 
@@ -107,7 +107,7 @@ def test_database_queries_are_traced_without_values(instrumented):
     client, _, spans, reader, _ = instrumented
     host = client.post("/api/games", json={"name": "Secret Name"}).json()
     client.post(f"/api/games/{host['game_id']}/chat", json={"text": "hidden words"},
-                headers={"Authorization": f"Bearer {host['token']}"})
+                headers=seat_auth(host))
 
     finished = spans.get_finished_spans()
     request = next(s for s in finished if s.name == "POST /api/games")
@@ -115,7 +115,7 @@ def test_database_queries_are_traced_without_values(instrumented):
     assert any(s.parent and s.context.trace_id == request.context.trace_id for s in queries)
     statements = " ".join(str(s.attributes.get("db.statement", "")) for s in queries)
     assert "INSERT INTO" in statements
-    for value in (host["token"], "Secret Name", "hidden words"):
+    for value in (host["token"], host["session"], "Secret Name", "hidden words"):
         assert value not in statements
     assert "db.client.connections.usage" in _metrics(reader)
 
