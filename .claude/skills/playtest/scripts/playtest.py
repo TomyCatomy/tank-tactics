@@ -15,6 +15,7 @@ so the rules below are an independent second opinion on the implementation.
 
 Scenarios run at the same time (--jobs, default the CPU count up to 8), each on a server of its own so the
 server's unhandled exceptions are still blamed on the right scenario; browser ones run one by one meanwhile.
+The random games are shared out over --jobs servers too.
 
 Exit code: 0 = all passed, 1 = something failed, 2 = the harness itself could not run.
 """
@@ -1341,13 +1342,49 @@ def random_action(rng: random.Random, m: Model, actor: str, ids: list[str]) -> d
 
 
 def fuzz(t: T, games: int) -> None:
+    """Play ``games`` random games. With --jobs > 1 they're shared out over that many servers of their own;
+    each game is seeded by its number alone, so the games, and what's reported, are the same either way."""
+    workers = min(t.h.jobs, games)
+    if workers <= 1:
+        outcomes = [fuzz_game(T(t.h, t.name, t.srv), g) for g in range(games)]
+    else:
+        with ThreadPoolExecutor(workers) as ex:
+            servers = list(ex.map(lambda i: t.h.spawn(f"fuzz{i}"), range(workers)))
+        free: queue.Queue[Server] = queue.Queue()
+        for s in servers:
+            free.put(s)
+
+        def one(g: int) -> tuple[T, int]:
+            srv = free.get()
+            try:
+                return fuzz_game(T(t.h, t.name, srv), g)
+            finally:
+                free.put(srv)
+
+        with ThreadPoolExecutor(workers) as ex:
+            outcomes = list(ex.map(one, range(games)))
+        for s in servers:
+            if s.tracebacks():
+                t.fail(f"fuzz server {s.name} logged {s.tracebacks()} unhandled exception(s):\n{s.log_tail(12)}")
+            s.stop()
     played = 0
-    for g in range(games):
-        cfg = FUZZ_CONFIGS[g % len(FUZZ_CONFIGS)]
-        rng = random.Random(f"{t.h.seed}:{g}")
-        n = rng.randint(2, 6)
-        if g % len(FUZZ_CONFIGS) == 7:
-            n = rng.randint(2, 4)
+    for sub, n in outcomes:  # in game order, so the report reads the same whatever --jobs is
+        t.failures.extend(sub.failures)
+        t.checks += sub.checks
+        played += n
+    t.ok(played > 0, "fuzz played nothing")
+    t.h.stats["fuzz_actions"] = t.h.stats.get("fuzz_actions", 0) + played
+
+
+def fuzz_game(t: T, g: int) -> tuple[T, int]:
+    """One random game, checked against the model; returns its own checks and how many actions it played."""
+    played = 0
+    cfg = FUZZ_CONFIGS[g % len(FUZZ_CONFIGS)]
+    rng = random.Random(f"{t.h.seed}:{g}")
+    n = rng.randint(2, 6)
+    if g % len(FUZZ_CONFIGS) == 7:
+        n = rng.randint(2, 4)
+    try:
         seats = t.game(n, merge({"start": {"ap": 20}}, cfg))
         by_id = {s.id: s for s in seats}
         ids = list(by_id)
@@ -1370,8 +1407,9 @@ def fuzz(t: T, games: int) -> None:
                 break
             if m.status != "active":
                 break
-    t.ok(played > 0, "fuzz played nothing")
-    t.h.stats["fuzz_actions"] = t.h.stats.get("fuzz_actions", 0) + played
+    except Failed:  # already recorded; the other games still run
+        pass
+    return t, played
 
 
 def check_against_model(t: T, m: Model, seats: list[Seat], where: str, step: int) -> bool:

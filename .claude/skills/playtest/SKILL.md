@@ -25,7 +25,7 @@ git status --short && git diff --stat main...HEAD
 .venv/Scripts/python -m pytest -q
 ```
 
-**3. Run the full playtest**, in the background if your tools allow it (under a minute on 8 cores, about 80 seconds with `--jobs 1`):
+**3. Run the full playtest**, in the background if your tools allow it (about 25 seconds on 8 cores, 80 with `--jobs 1`):
 
 ```bash
 .venv/Scripts/python .claude/skills/playtest/scripts/playtest.py --out <scratchpad>/playtest.json
