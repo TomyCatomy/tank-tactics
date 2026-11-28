@@ -88,6 +88,16 @@ export const account = {
   token() { return this.get()?.token || null; },
 };
 
+/**
+ * Forget everything this site stored on the device (signing out): saved seats, the session and
+ * preferences. Nothing of the player's may be left behind for the next person using the browser.
+ */
+export function wipeDevice() {
+  for (const store of ['localStorage', 'sessionStorage']) {
+    try { window[store].clear(); } catch { /* storage unavailable */ }
+  }
+}
+
 /** Small per-device UI preferences, such as which home cards are folded. */
 export const prefs = {
   get: (key) => read('tt.prefs', {})[key],

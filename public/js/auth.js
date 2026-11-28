@@ -3,7 +3,7 @@ import { accountApi, api, once } from './api.js';
 import { fill, h } from './dom.js';
 import { toast } from './notify.js';
 import { route } from './router.js';
-import { account, saved } from './storage.js';
+import { account, saved, wipeDevice } from './storage.js';
 import { GOOGLE_GSI_CLIENT, scriptURL } from './trusted.js';
 
 const loadGoogleScript = once(() => new Promise((resolve, reject) => {
@@ -19,6 +19,8 @@ async function onCredential(resp, onSignedIn) {
     res = await api('POST', '/api/auth/google', { credential: resp.credential });
   } catch (e) { toast(e.message, 'error'); return; }
   account.set({ token: res.token, user: res.user });
+  // Every game on this device that isn't on an account yet now belongs to this one.
+  await linkSavedSeats().catch(() => { });
   toast(`Signed in as ${res.user.name}`, 'good');
   await (onSignedIn ? onSignedIn(res.user) : route());
 }
@@ -37,12 +39,42 @@ export async function mountGoogleButton(el, clientId, onSignedIn) {
   } catch (e) { fill(el, h('span', { class: 'muted small' }, e.message)); }
 }
 
+/**
+ * Sign out and wipe this device: its saved games, the session and preferences all go, and the page
+ * reloads so nothing stays in memory either. The account's games come back on signing in again.
+ * Games on this device that the account doesn't hold (another account's, say) would be lost, so ask first.
+ */
 export async function signOut() {
   const token = account.token();
-  account.clear();
+  const lost = token ? await seatsNotOnAccount() : [];
+  if (lost === null && !confirm('Could not check that your games are saved to your account. Signing out removes '
+    + 'every game from this device. Sign out anyway?')) return;
+  if (lost?.length && !confirm(`${lost.length === 1 ? 'This game isn’t' : 'These games aren’t'} saved to your account: `
+    + `${lost.join(', ')}. Signing out removes ${lost.length === 1 ? 'it' : 'them'} from this device, so you’d need `
+    + `the rejoin link to play again. Sign out anyway?`)) return;
+  wipeDevice();
   try { window.google?.accounts.id.disableAutoSelect(); } catch { }
   if (token) await api('POST', '/api/auth/logout', undefined, token).catch(() => { });
-  route();
+  history.replaceState(null, '', '/');
+  location.reload();
+}
+
+/**
+ * The games saved on this device that the account has no seat for (after linking what can be linked),
+ * by name; null if that couldn't be checked. A seat saved from a rejoin link may not know its player
+ * yet, so it counts as held when the account has any seat in that game.
+ */
+async function seatsNotOnAccount() {
+  try {
+    await linkSavedSeats();
+    const held = await accountApi('GET', '/api/me/games');
+    const mine = new Set(held.map((g) => `${g.game_id}/${g.player_id}`));
+    const games = new Set(held.map((g) => g.game_id));
+    return Object.entries(saved.all())
+      .filter(([gid, v]) => (v.token && !v.playerId ? !games.has(gid)
+        : saved.seats(gid).some((s) => !mine.has(`${gid}/${s.playerId}`))))
+      .map(([gid, v]) => v.lobbyName || gid);
+  } catch { return null; }
 }
 
 /** Get a seat token for the account's seat in `gid` and remember it on this device. */
@@ -57,6 +89,8 @@ export async function claimSeat(gid, name) {
  * the account's other devices too. The server skips seats that are already linked, so this is safe to repeat.
  */
 export async function linkSavedSeats() {
-  const tokens = Object.keys(saved.all()).flatMap((gid) => saved.seats(gid).map((s) => s.token)).slice(0, 500);
+  // An entry saved from a rejoin link has only a token until the game first loads.
+  const tokens = Object.entries(saved.all())
+    .flatMap(([gid, v]) => (v.token && !v.playerId ? [v.token] : saved.seats(gid).map((s) => s.token))).slice(0, 500);
   if (tokens.length) await accountApi('POST', '/api/me/seats/link', { tokens });
 }
