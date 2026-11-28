@@ -230,7 +230,7 @@ Errors come back as `{"error": {"code", "message"}}` with a 4xx status.
   goes through `view_for(state, viewer)`, which drops hidden entries and other
   players' AP. The client never receives hidden data.
 - **Atomic actions, no races.** Each game has a mutex. An action runs on a copy of
-  the state, is committed to SQLite in one transaction, and only then replaces the
+  the state, is committed to the database in one transaction, and only then replaces the
   live state. If two players shoot the same last-HP tank at once, one succeeds and the
   other gets a clean `invalid_target` error.
 - **Ticks survive restarts.** `last_ap_tick_at` and `last_jury_cycle_at` are stored.

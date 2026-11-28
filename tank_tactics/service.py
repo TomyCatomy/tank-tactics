@@ -74,7 +74,8 @@ class GameService:
         # Live games only; see ``get`` for finished/closed ones.
         self.games: dict[str, game.GameState] = {s.id: s for s in store.load_all(LIVE_STATUSES)}
         self.tokens: dict[str, tuple[str, str]] = store.token_index()
-        self.messages: dict[str, list[Message]] = {gid: store.load_messages(gid) for gid in self.games}
+        chat = store.load_messages_of(LIVE_STATUSES)
+        self.messages: dict[str, list[Message]] = {gid: chat.get(gid, []) for gid in self.games}
         # Recently used finished/closed games: id -> (state, messages), least recent first.
         self._archive: OrderedDict[str, tuple[game.GameState, list[Message]]] = OrderedDict()
         self._locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
@@ -187,7 +188,7 @@ class GameService:
                 raise ServiceError(e.code, e.message) from None
             except ConfigError as e:
                 raise ServiceError("invalid_config", str(e)) from None
-            self.store.save(work, entries, new_tokens, owners)
+            self.store.save(work, entries, new_tokens, owners, previous=live)
             self._put(work)
         self.on_change(game_id, entries)
         return entries
@@ -372,9 +373,9 @@ class GameService:
         th = hash_token(token)
         with self._lock(game_id):
             # Under the game lock, so a concurrent removal or claim can't slip in between.
-            if game.find_player(self._game(game_id), player_id) is None or not self.store.reset_seat_tokens(
-                    game_id, player_id, th):
+            if game.find_player(self._game(game_id), player_id) is None:
                 raise ServiceError("not_found", "You have no seat in this game.", 404)
+            self.store.reset_seat_tokens(game_id, player_id, th)
             self._revoke_token(game_id, player_id)
             with self._global:
                 self.tokens[th] = (game_id, player_id)

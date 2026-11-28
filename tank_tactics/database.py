@@ -54,6 +54,9 @@ def _postgres_engine(url: str, **connect_args: Any) -> Engine:
     return create_engine(
         url,
         connect_args=connect_args,
+        # No implicit transactions: the store sends BEGIN and COMMIT itself where it needs them.
+        isolation_level="AUTOCOMMIT",
+        use_native_hstore=False,  # unused, and looking it up costs a round trip per connection
         pool_pre_ping=True,  # Neon suspends idle computes, which closes pooled connections
         pool_recycle=300,
         pool_size=5,

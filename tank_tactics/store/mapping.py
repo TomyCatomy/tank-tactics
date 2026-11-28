@@ -1,8 +1,12 @@
-"""Conversion between database rows and the game's dataclasses."""
+"""Reading rows back into the game's dataclasses."""
 from __future__ import annotations
 
+from collections import defaultdict
+from typing import Any
+
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.engine import Connection
+from sqlalchemy.sql import ColumnElement, Select
 
 from ..config import GameConfig
 from ..game import EventType, GameState, JuryVote, LogEntry, Player
@@ -10,27 +14,36 @@ from .records import Message
 from .schema import ActionRow, GameRow, JuryVoteRow, MessageRow, PlayerRow
 
 
-def copy_player(p: Player, row: PlayerRow, seq: int) -> None:
-    row.seq = seq
-    row.name, row.color = p.name, p.color
-    row.x, row.y, row.hp, row.ap, row.action_range = p.x, p.y, p.hp, p.ap, p.action_range
-    row.alive, row.is_host = p.alive, p.is_host
-    row.died_at, row.joined_jury_at = p.died_at, p.joined_jury_at
+def load_games(conn: Connection, where: ColumnElement[bool]) -> list[GameState]:
+    """The games matching ``where``, in four queries however many there are."""
+    games = conn.execute(select(GameRow).where(where)).all()
+    if not games:
+        return []
+    ids = select(GameRow.id).where(where)
+    players = _by_game(conn, select(PlayerRow).where(PlayerRow.game_id.in_(ids)).order_by(PlayerRow.seq))
+    actions = _by_game(conn, select(ActionRow).where(ActionRow.game_id.in_(ids)).order_by(ActionRow.id))
+    votes = _by_game(conn, select(JuryVoteRow).where(JuryVoteRow.game_id.in_(ids)))
+    return [_hydrate(g, players[g.id], actions[g.id], votes[g.id]) for g in games]
 
 
-def action_row(game_id: str, e: LogEntry) -> ActionRow:
-    return ActionRow(
-        game_id=game_id, id=e.id, ts=e.ts, actor_id=e.actor_id, event_type=e.event_type.value, target_id=e.target_id,
-        amount=e.amount, from_xy=list(e.from_xy) if e.from_xy else None,
-        to_xy=list(e.to_xy) if e.to_xy else None, details=e.details, visibility=e.visibility,
-    )
+def _by_game(conn: Connection, query: Select[Any]) -> defaultdict[str, list[Any]]:
+    out: defaultdict[str, list[Any]] = defaultdict(list)
+    for row in conn.execute(query):
+        out[row.game_id].append(row)
+    return out
 
 
-def to_message(r: MessageRow) -> Message:
+def to_message(r: Any) -> Message:
     return Message(r.id, r.game_id, r.ts, r.from_id, r.to_id, r.text)
 
 
-def hydrate(session: Session, g: GameRow) -> GameState:
+def messages_by_game(conn: Connection, where: ColumnElement[bool]) -> dict[str, list[Message]]:
+    """Chat matching ``where``, oldest first, by game."""
+    rows = _by_game(conn, select(MessageRow).where(where).order_by(MessageRow.id))
+    return {game_id: [to_message(r) for r in found] for game_id, found in rows.items()}
+
+
+def _hydrate(g: Any, players: list[Any], actions: list[Any], votes: list[Any]) -> GameState:
     state = GameState(
         id=g.id, config=GameConfig.from_stored(g.config), created_at=g.created_at, status=g.status,  # type: ignore[arg-type]
         started_at=g.started_at, ended_at=g.ended_at, winner_ids=list(g.winner_ids), end_reason=g.end_reason,
@@ -42,9 +55,8 @@ def hydrate(session: Session, g: GameRow) -> GameState:
             id=r.id, name=r.name, color=r.color, x=r.x, y=r.y, hp=r.hp, ap=r.ap, action_range=r.action_range,
             alive=r.alive, is_host=r.is_host, died_at=r.died_at, joined_jury_at=r.joined_jury_at,
         )
-        for r in g.players
+        for r in players
     ]
-    actions = session.scalars(select(ActionRow).where(ActionRow.game_id == g.id).order_by(ActionRow.id))
     state.log = [
         LogEntry(
             id=r.id, ts=r.ts, event_type=EventType(r.event_type), actor_id=r.actor_id, target_id=r.target_id, amount=r.amount,
@@ -54,6 +66,5 @@ def hydrate(session: Session, g: GameRow) -> GameState:
         )
         for r in actions
     ]
-    votes = session.scalars(select(JuryVoteRow).where(JuryVoteRow.game_id == g.id))
     state.jury_votes = [JuryVote(v.cycle_index, v.juror_id, v.candidate_id, v.ts) for v in votes]
     return state

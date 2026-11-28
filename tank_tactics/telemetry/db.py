@@ -9,7 +9,9 @@ shows whether Neon connections are running out. Instrumenting it here, rather th
 psycopg driver, covers both backends and the pool.
 
 The store adds a ``db <operation>`` span around each of its operations (see
-``store/base.py``), so a whole transaction and its waits can be timed.
+``store/base.py``), so a whole transaction and its waits can be timed. On Postgres a
+write of several statements is sent as one pipeline, so its statement spans only time
+the sending; the wait is in the operation's span.
 """
 from __future__ import annotations
 

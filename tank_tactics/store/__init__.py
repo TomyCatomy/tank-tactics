@@ -1,4 +1,4 @@
-"""Persistence via SQLAlchemy (2.0-style ORM), on SQLite or Postgres (see ``database``).
+"""Persistence via SQLAlchemy (tables declared 2.0-style, queried with Core), on SQLite or Postgres (see ``database``).
 
 The server keeps game states in memory and writes every change through to the
 database in one transaction. On boot it loads the live games (lobby/active) back,

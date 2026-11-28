@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from sqlalchemy import JSON, ForeignKey, Index
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
 class Base(DeclarativeBase):
@@ -28,11 +28,6 @@ class GameRow(Base):
     last_jury_cycle_at: Mapped[float | None]
     jury_cycle_index: Mapped[int] = mapped_column(default=0)
     next_log_id: Mapped[int] = mapped_column(default=1)
-
-    # Players removed from a lobby disappear from this list and are deleted.
-    players: Mapped[list[PlayerRow]] = relationship(
-        order_by="PlayerRow.seq", cascade="all, delete-orphan", lazy="selectin"
-    )
 
 
 class PlayerRow(Base):

@@ -3,13 +3,14 @@ from __future__ import annotations
 
 from typing import Iterable
 
-from sqlalchemy import delete, select
+from sqlalchemy import select, true, union_all
 
 from ..game import GameState, LogEntry
 from .base import StoreBase
-from .mapping import action_row, copy_player, hydrate, to_message
+from .mapping import load_games, messages_by_game
 from .records import Message
-from .schema import GameRow, JuryVoteRow, MessageRow, PlayerRow, SeatTokenRow
+from .saving import save_statements
+from .schema import GameRow, MessageRow, PlayerRow, SeatTokenRow
 
 
 class GameStore(StoreBase):
@@ -21,81 +22,48 @@ class GameStore(StoreBase):
         new_entries: Iterable[LogEntry] = (),
         new_tokens: dict[str, str] | None = None,
         owners: dict[str, str] | None = None,
+        previous: GameState | None = None,
     ) -> None:
-        """Write the game, all players, new log entries and the current jury votes in
+        """Write the game, its players, new log entries and the current jury votes in
         one transaction. ``new_tokens`` maps player id -> token hash for new players,
-        and ``owners`` player id -> user id for new players who are signed in."""
-        new_tokens, owners = new_tokens or {}, owners or {}
-        with self._session("save", write=True) as session:
-            game = session.get(GameRow, state.id)
-            if game is None:
-                game = GameRow(id=state.id, created_at=state.created_at)
-                session.add(game)
-            game.status = state.status
-            game.config = state.config.model_dump(mode="json")
-            game.started_at = state.started_at
-            game.ended_at = state.ended_at
-            game.winner_ids = list(state.winner_ids)
-            game.end_reason = state.end_reason
-            game.board_size = state.board_size
-            game.last_ap_tick_at = state.last_ap_tick_at
-            game.last_jury_cycle_at = state.last_jury_cycle_at
-            game.jury_cycle_index = state.jury_cycle_index
-            game.next_log_id = state.next_log_id
-
-            existing = {row.id: row for row in game.players}
-            rows = []
-            for seq, p in enumerate(state.players):
-                row = existing.get(p.id) or PlayerRow(id=p.id, token_hash=new_tokens[p.id], user_id=owners.get(p.id))
-                copy_player(p, row, seq)
-                rows.append(row)
-            game.players = rows  # anything no longer listed is deleted (delete-orphan)
-            # Actions and votes reference the game by foreign key but have no ORM
-            # relationship to it, so make sure the game row exists before writing them.
-            session.flush()
-
-            session.execute(delete(JuryVoteRow).where(JuryVoteRow.game_id == state.id))
-            session.add_all(action_row(state.id, e) for e in new_entries)
-            session.add_all(
-                JuryVoteRow(game_id=state.id, cycle_index=v.cycle_index, juror_id=v.juror_id,
-                            candidate_id=v.candidate_id, ts=v.ts)
-                for v in state.jury_votes
-            )
+        and ``owners`` player id -> user id for new players who are signed in. With
+        ``previous``, the state as last saved, only what changed since is written."""
+        self._write("save", save_statements(
+            self._insert, state, previous, new_entries, new_tokens or {}, owners or {}))
 
     def add_message(self, game_id: str, ts: float, from_id: str, to_id: str | None, text: str) -> Message:
-        with self._session("add_message", write=True) as session:
-            row = MessageRow(game_id=game_id, ts=ts, from_id=from_id, to_id=to_id, text=text)
-            session.add(row)
-            session.flush()  # assigns the id
-            return to_message(row)
+        row = self._insert(MessageRow).values(game_id=game_id, ts=ts, from_id=from_id, to_id=to_id, text=text)
+        new_id = self._run("add_message", lambda conn: conn.execute(row.returning(MessageRow.id)).scalar_one())
+        return Message(new_id, game_id, ts, from_id, to_id, text)
 
     # -- reads ----------------------------------------------------------------
 
     def load_game(self, game_id: str) -> GameState | None:
-        with self._session("load_game") as session:
-            game = session.get(GameRow, game_id)
-            return None if game is None else hydrate(session, game)
+        found = self._run("load_game", lambda conn: load_games(conn, GameRow.id == game_id))
+        return found[0] if found else None
 
     def load_all(self, statuses: Iterable[str] | None = None) -> list[GameState]:
         """Every game, or only those whose status is in ``statuses``."""
-        q = select(GameRow)
-        if statuses is not None:
-            q = q.where(GameRow.status.in_(list(statuses)))
-        with self._session("load_all") as session:
-            return [hydrate(session, g) for g in session.scalars(q)]
+        where = true() if statuses is None else GameRow.status.in_(list(statuses))
+        return self._run("load_all", lambda conn: load_games(conn, where))
 
     def has_game(self, game_id: str) -> bool:
-        with self._session("has_game") as session:
-            return session.get(GameRow, game_id) is not None
+        query = select(GameRow.id).where(GameRow.id == game_id)
+        return self._run("has_game", lambda conn: conn.execute(query).first() is not None)
 
     def token_index(self) -> dict[str, tuple[str, str]]:
         """token hash -> (game id, player id), for both original and extra seat tokens."""
-        with self._session("token_index") as session:
-            rows = session.execute(select(PlayerRow.token_hash, PlayerRow.game_id, PlayerRow.id))
-            extra = session.execute(select(SeatTokenRow.token_hash, SeatTokenRow.game_id, SeatTokenRow.player_id))
-            return {th: (gid, pid) for th, gid, pid in [*rows, *extra]}
+        query = union_all(
+            select(PlayerRow.token_hash, PlayerRow.game_id, PlayerRow.id),
+            select(SeatTokenRow.token_hash, SeatTokenRow.game_id, SeatTokenRow.player_id),
+        )
+        return self._run("token_index", lambda conn: {th: (gid, pid) for th, gid, pid in conn.execute(query)})
 
     def load_messages(self, game_id: str) -> list[Message]:
-        with self._session("load_messages") as session:
-            q = select(MessageRow).where(MessageRow.game_id == game_id).order_by(MessageRow.id)
-            return [to_message(r) for r in session.scalars(q)]
+        where = MessageRow.game_id == game_id
+        return self._run("load_messages", lambda conn: messages_by_game(conn, where)).get(game_id, [])
+
+    def load_messages_of(self, statuses: Iterable[str]) -> dict[str, list[Message]]:
+        """Chat of every game whose status is in ``statuses``, by game (silent ones omitted)."""
+        where = MessageRow.game_id.in_(select(GameRow.id).where(GameRow.status.in_(list(statuses))))
+        return self._run("load_messages_of", lambda conn: messages_by_game(conn, where))
