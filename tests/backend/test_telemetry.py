@@ -140,6 +140,22 @@ def test_an_instrumentor_that_fails_to_start_does_not_stop_the_server(monkeypatc
     assert any("database telemetry is off" in str(r.log_record.body) for r in logs.get_finished_logs())
 
 
+def test_each_store_operation_has_a_span_without_error_text(instrumented):
+    client, svc, spans, _, _ = instrumented
+    client.post("/api/games", json={"name": "Secret Name"})
+    request = next(s for s in spans.get_finished_spans() if s.name == "POST /api/games")
+    save = next(s for s in spans.get_finished_spans() if s.name == "db save")
+    assert save.context.trace_id == request.context.trace_id
+    assert dict(save.attributes) == {"db.system": "sqlite", "db.operation.name": "save"}
+
+    spans.clear()
+    with pytest.raises(RuntimeError), svc.store._session("boom"):
+        raise RuntimeError("values: Secret Name")
+    failed = spans.get_finished_spans()[0]
+    assert failed.status.description == "RuntimeError" and not failed.events
+    assert "Secret Name" not in failed.to_json()
+
+
 def test_log_records_are_exported(instrumented):
     *_, logs = instrumented
     logging.getLogger("tank_tactics").warning("scheduler tick failed")

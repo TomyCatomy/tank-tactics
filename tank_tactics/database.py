@@ -20,15 +20,18 @@ def is_url(target: str) -> bool:
 
 
 def make_engine(target: str, **connect_args: Any) -> Engine:
-    """An engine for a SQLite path or a database URL."""
+    """An engine for a SQLite path or a database URL. Errors never quote the bound
+    values (tokens, names, chat text), as they end up in logs and traces."""
     if is_url(target):
         return _postgres_engine(target, **connect_args)
     if target == ":memory:":
         # One shared connection, or each session would see its own empty database.
-        engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+        engine = create_engine("sqlite://", poolclass=StaticPool, hide_parameters=True,
+                               connect_args={"check_same_thread": False})
     else:
         os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
-        engine = create_engine(f"sqlite:///{os.path.abspath(target)}", connect_args={"check_same_thread": False})
+        engine = create_engine(f"sqlite:///{os.path.abspath(target)}", hide_parameters=True,
+                               connect_args={"check_same_thread": False})
 
     @event.listens_for(engine, "connect")
     def _sqlite_pragmas(dbapi_conn: Any, _record: Any) -> None:
@@ -55,5 +58,6 @@ def _postgres_engine(url: str, **connect_args: Any) -> Engine:
         pool_recycle=300,
         pool_size=5,
         max_overflow=5,
+        hide_parameters=True,
     )
 

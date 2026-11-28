@@ -26,7 +26,7 @@ class GameStore(StoreBase):
         one transaction. ``new_tokens`` maps player id -> token hash for new players,
         and ``owners`` player id -> user id for new players who are signed in."""
         new_tokens, owners = new_tokens or {}, owners or {}
-        with self._lock, self._sessions.begin() as session:
+        with self._session("save", write=True) as session:
             game = session.get(GameRow, state.id)
             if game is None:
                 game = GameRow(id=state.id, created_at=state.created_at)
@@ -63,7 +63,7 @@ class GameStore(StoreBase):
             )
 
     def add_message(self, game_id: str, ts: float, from_id: str, to_id: str | None, text: str) -> Message:
-        with self._lock, self._sessions.begin() as session:
+        with self._session("add_message", write=True) as session:
             row = MessageRow(game_id=game_id, ts=ts, from_id=from_id, to_id=to_id, text=text)
             session.add(row)
             session.flush()  # assigns the id
@@ -72,7 +72,7 @@ class GameStore(StoreBase):
     # -- reads ----------------------------------------------------------------
 
     def load_game(self, game_id: str) -> GameState | None:
-        with self._lock, self._sessions() as session:
+        with self._session("load_game") as session:
             game = session.get(GameRow, game_id)
             return None if game is None else hydrate(session, game)
 
@@ -81,21 +81,21 @@ class GameStore(StoreBase):
         q = select(GameRow)
         if statuses is not None:
             q = q.where(GameRow.status.in_(list(statuses)))
-        with self._lock, self._sessions() as session:
+        with self._session("load_all") as session:
             return [hydrate(session, g) for g in session.scalars(q)]
 
     def has_game(self, game_id: str) -> bool:
-        with self._lock, self._sessions() as session:
+        with self._session("has_game") as session:
             return session.get(GameRow, game_id) is not None
 
     def token_index(self) -> dict[str, tuple[str, str]]:
         """token hash -> (game id, player id), for both original and extra seat tokens."""
-        with self._lock, self._sessions() as session:
+        with self._session("token_index") as session:
             rows = session.execute(select(PlayerRow.token_hash, PlayerRow.game_id, PlayerRow.id))
             extra = session.execute(select(SeatTokenRow.token_hash, SeatTokenRow.game_id, SeatTokenRow.player_id))
             return {th: (gid, pid) for th, gid, pid in [*rows, *extra]}
 
     def load_messages(self, game_id: str) -> list[Message]:
-        with self._lock, self._sessions() as session:
+        with self._session("load_messages") as session:
             q = select(MessageRow).where(MessageRow.game_id == game_id).order_by(MessageRow.id)
             return [to_message(r) for r in session.scalars(q)]

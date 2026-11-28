@@ -19,6 +19,9 @@ from tank_tactics.redaction import MASK, redact
     ("Authorization: Bearer abc.def-ghi", f"Authorization: {MASK} {MASK}"),
     ("sent Basic dXNlcjpwYXNz", f"sent Basic {MASK}"),
     ("id eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig", f"id {MASK}"),
+    ("DETAIL:  Key (game_id, user_id)=(abc, u1) already exists.",
+     f"DETAIL:  Key (game_id, user_id)=({MASK}) already exists."),
+    ("DETAIL:  Failing row contains (7, Ann (the host), hi\nthere).", f"DETAIL:  Failing row contains ({MASK}"),
 ])
 def test_masks_secrets(text, want):
     assert redact(text) == want

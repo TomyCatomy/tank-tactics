@@ -13,7 +13,7 @@ and log messages. Every string in a span (attributes, events, status) and in a l
   (tokens, codes, states, secrets, passwords, API keys, and a rejoin link's ``t``);
 - passwords in URLs (``scheme://user:password@host``);
 - Discord webhook tokens (``/api/webhooks/<id>/<token>``);
-- ``Bearer`` / ``Basic`` credentials and JWTs (Google ID tokens);
+- ``Bearer`` / ``Basic`` credentials, JWTs (Google ID tokens) and the values in Postgres errors;
 - any value registered with ``register_secret`` (the server registers its configured
   secrets, such as the Discord client secret, at startup).
 """
@@ -41,6 +41,8 @@ _PATTERNS = [
     (re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://[^/\s:@]+:)[^@\s/]+@"), rf"\g<1>{MASK}@"),
     (re.compile(r"(?i)(/api/(?:v\d+/)?webhooks/\d+/)[\w-]+"), rf"\g<1>{MASK}"),
     (re.compile(r"\beyJ[\w-]+\.[\w-]+\.[\w-]+"), MASK),
+    (re.compile(r"(\bKey \([^)\n]*\)=\()[^\n]*(\))"), rf"\g<1>{MASK}\g<2>"),  # Postgres error details
+    (re.compile(r"(Failing row contains \()[\s\S]*"), rf"\g<1>{MASK}"),
 ]
 URL_ATTRIBUTES = frozenset({"http.url", "http.target", "url.full", "url.original"})
 DROPPED_ATTRIBUTES = frozenset({"url.query"})
