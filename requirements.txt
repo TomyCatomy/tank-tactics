@@ -5,6 +5,7 @@ pydantic>=2.9,<3
 pydantic-settings>=2.6,<3
 PyJWT[crypto]>=2.8,<3  # verifies Google sign-in ID tokens
 sqlalchemy>=2.0,<3
+greenlet>=3,<4  # SQLAlchemy 2.1 no longer installs it; its asyncio module, which the OTel instrumentor imports, needs it
 python-dateutil>=2.8,<3  # RFC 5545 recurrence rules for the AP schedule
 tzdata>=2024.1  # IANA time zones for zoneinfo where the OS has none (Windows)
 opentelemetry-sdk>=1.45,<2  # traces, metrics and logs; export is off unless OTEL_EXPORTER_OTLP_ENDPOINT is set

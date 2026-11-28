@@ -120,6 +120,26 @@ def test_database_queries_are_traced_without_values(instrumented):
     assert "db.client.connections.usage" in _metrics(reader)
 
 
+def test_an_instrumentor_that_fails_to_start_does_not_stop_the_server(monkeypatch):
+    """Production once crash-looped because the SQLAlchemy instrumentor's import of
+    SQLAlchemy's asyncio module needed greenlet, which wasn't installed."""
+    def broken(*_args):
+        raise ImportError("The SQLAlchemy asyncio module requires that the Python 'greenlet' library is installed.")
+
+    monkeypatch.setattr(telemetry, "DatabaseTelemetry", broken)
+    svc, _ = make_service()
+    app = create_app(svc)
+    spans, logs = InMemorySpanExporter(), InMemoryLogRecordExporter()
+    tel = telemetry.setup(app, env={}, span_exporter=spans, metric_reader=InMemoryMetricReader(),
+                          log_exporter=logs, install_globals=False)
+    assert tel is not None and len(tel.instrumentors) == 1  # system metrics still on
+    with TestClient(app) as client:
+        assert client.post("/api/games", json={"name": "Ann"}).status_code == 201
+    tel.shutdown()
+    assert any(s.name == "POST /api/games" for s in spans.get_finished_spans())
+    assert any("database telemetry is off" in str(r.log_record.body) for r in logs.get_finished_logs())
+
+
 def test_log_records_are_exported(instrumented):
     *_, logs = instrumented
     logging.getLogger("tank_tactics").warning("scheduler tick failed")

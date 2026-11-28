@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass
-from typing import Mapping
+from typing import Callable, Mapping, TypeVar
 
 from fastapi import FastAPI
 from opentelemetry import metrics, trace
@@ -39,6 +39,8 @@ from .system_metrics import SystemMetrics
 
 ENDPOINT_VAR = "OTEL_EXPORTER_OTLP_ENDPOINT"
 DEFAULT_SERVICE_NAME = "tank-tactics"
+T = TypeVar("T")
+log = logging.getLogger("tank_tactics")
 EXCLUDED_URLS = "/static/"  # regexes searched in the full URL, comma-separated
 
 
@@ -118,10 +120,25 @@ def setup(
     )
     game_metrics.instrument(app, meter_provider)
     instrumentors = [
-        SystemMetrics(meter_provider),
-        DatabaseTelemetry(app.state.service.store.engine, tracer_provider, meter_provider),
+        instrumentor
+        for instrumentor in (
+            _optional("system metrics", SystemMetrics, meter_provider),
+            _optional("database telemetry", DatabaseTelemetry, app.state.service.store.engine,
+                      tracer_provider, meter_provider),
+        )
+        if instrumentor is not None
     ]
     return Telemetry(tracer_provider, meter_provider, logger_provider, log_handler, instrumentors)
+
+
+def _optional(what: str, make: Callable[..., T], *args: object) -> T | None:
+    """Telemetry must never stop the game from serving: an instrumentor that can't start
+    (a missing optional dependency, say) is logged and left out."""
+    try:
+        return make(*args)
+    except Exception:
+        log.exception("%s is off: it failed to start", what)
+        return None
 
 
 def _resource() -> Resource:
