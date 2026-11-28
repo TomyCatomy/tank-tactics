@@ -25,7 +25,7 @@ git status --short && git diff --stat main...HEAD
 .venv/Scripts/python -m pytest -q
 ```
 
-**3. Run the full playtest**, in the background if your tools allow it (about 2 minutes):
+**3. Run the full playtest**, in the background if your tools allow it (under a minute on 8 cores, about 80 seconds with `--jobs 1`):
 
 ```bash
 .venv/Scripts/python .claude/skills/playtest/scripts/playtest.py --out <scratchpad>/playtest.json
@@ -36,6 +36,7 @@ git status --short && git diff --stat main...HEAD
 | `--quick` | No browser, short fuzz. For a fast check while iterating; don't use it for a ship decision. |
 | `--only fog,jury` | Re-run specific areas or scenario names after a fix |
 | `--seed N` | Replay the exact random games from a failed run (every run prints its seed) |
+| `--jobs N` | How many scenarios run at once, each on its own server (default: CPU count, at most 8). `--jobs 1` runs them one at a time on one server, as it used to: use it to rule out a failure that only shows up under parallel load, and report such a failure as a race either way |
 | `--fuzz-games N` | More random games. Use 100+ after changing rules in `tank_tactics/game/` |
 | `--list` | Show all scenarios |
 
