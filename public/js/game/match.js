@@ -20,8 +20,9 @@ function buildMatch() {
     logFilter: h('select', { onchange: (e) => { G.logFilter = e.target.value; renderTab(); } }),
     logList: h('ul', { class: 'log' }),
   };
+  const name = st.game.config.lobby_name; // fixed once the game starts
   $('#app').replaceChildren(h('div', { class: 'game' },
-    h('div', {}, n.over, n.banner, n.board),
+    h('div', {}, name ? h('h2', { class: 'lobby-name', dir: 'auto' }, name) : null, n.over, n.banner, n.board),
     h('aside', { class: 'side' }, n.tabs, n.body)));
 }
 

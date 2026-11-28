@@ -540,6 +540,47 @@ def open_create_form(page):
     page.wait_for_selector(".sched-summary b")
 
 
+def test_host_names_the_lobby(server, page):
+    page.goto(server.url)
+    open_create_form(page)
+    page.fill("input[placeholder='Your display name']", "Host")
+    page.get_by_label("Lobby name").fill("Friday night")
+    page.click("button:has-text('Create game')")
+    title = page.locator(".lobby-overview > h2")
+    title.filter(has_text="Friday night").wait_for()
+    gid = page.evaluate("location.hash").split("/")[2].split("?")[0]
+
+    page.get_by_label("Lobby name").fill("Rematch")
+    page.click("button:has-text('Save settings')")
+    title.filter(has_text="Rematch").wait_for()
+    page.set_viewport_size({"width": 390, "height": 664})  # phones show a real name, not the "Lobby" heading
+    page.get_by_role("tab", name="Lobby").click()
+    assert title.is_visible()
+
+    token = page.evaluate("gid => JSON.parse(localStorage.getItem('tt.games'))[gid].token", gid)
+    with httpx.Client(base_url=server.url) as c:  # the longest name, as one word, must not widen the phone page
+        assert c.post(f"/api/games/{gid}/config", headers={"Authorization": f"Bearer {token}"},
+                      json={"config": {"lobby_name": "W" * 40}}).status_code == 200
+        page.goto(server.url)
+        page.wait_for_selector(".home-games li:has-text('WWWW')")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        c.post(f"/api/games/{gid}/config", headers={"Authorization": f"Bearer {token}"},
+               json={"config": {"lobby_name": "Rematch"}})
+
+    page.goto("about:blank")  # a second visitor: no saved seat
+    page.goto(server.url)
+    page.evaluate("localStorage.clear()")
+    page.goto(f"{server.url}/#/join/{gid}")
+    page.wait_for_selector("h2:has-text('Join Rematch')")
+    assert "Hosted by Host" in visible_text(page, "#app")
+    page.fill("input[placeholder='Your display name']", "Bob")
+    page.click("text=Join game")
+    page.wait_for_selector(".game-code")
+    with httpx.Client(base_url=server.url) as c:
+        assert c.post(f"/api/games/{gid}/start", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+    page.wait_for_selector(".game h2.lobby-name:has-text('Rematch')")
+
+
 def test_create_form_is_folded_until_opened(server, page):
     page.goto(server.url)
     page.wait_for_selector("text=Create a game")

@@ -86,6 +86,7 @@ class GameInfo(BaseModel):
     """What someone holding only the invite link may see."""
 
     id: str
+    lobby_name: str | None
     status: str
     host: str | None
     player_count: int
@@ -137,7 +138,8 @@ class SignedIn(BaseModel):
 
 class UserGame(BaseModel):
     game_id: str
+    lobby_name: str | None
     player_id: str
-    name: str
+    name: str  # the seat's player name
     status: str
     is_host: bool

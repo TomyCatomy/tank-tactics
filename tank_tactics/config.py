@@ -19,6 +19,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from . import recurrence
 
 DAY = 86_400
+LOBBY_NAME_MAX = 40
 _DISCORD_HOSTS = {"discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com"}
 
 
@@ -163,6 +164,7 @@ class NotificationsConfig(_Section):
 class GameConfig(_Section):
     """Per-game rules. Immutable: use ``with_overrides`` to derive a changed copy."""
 
+    lobby_name: str | None = Field(None, description="The host's name for the game, shown to players. None = unnamed.")
     board: BoardConfig = BoardConfig()
     start: StartConfig = StartConfig()
     ap: ApConfig = ApConfig()
@@ -173,6 +175,15 @@ class GameConfig(_Section):
     players: PlayersConfig = PlayersConfig()
     debug: DebugConfig = DebugConfig()
     notifications: NotificationsConfig = NotificationsConfig()
+
+    @field_validator("lobby_name")
+    @classmethod
+    def _tidy_lobby_name(cls, v: str | None) -> str | None:
+        # Tidied like player names; blank means unnamed.
+        v = " ".join((v or "").split())
+        if len(v) > LOBBY_NAME_MAX:
+            raise ValueError(f"must be at most {LOBBY_NAME_MAX} characters")
+        return v or None
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
@@ -196,8 +207,11 @@ class GameConfig(_Section):
         except ValidationError as e:
             raise ConfigError(_describe(e)) from None
         # Checked here, not in a field validator, so from_stored can still load old games.
-        if not is_valid_unicode(cfg.notifications.discord_webhook_url or ""):
-            raise ConfigError("notifications.discord_webhook_url: must be valid Unicode text")
+        texts = {"lobby_name": cfg.lobby_name,
+                 "notifications.discord_webhook_url": cfg.notifications.discord_webhook_url}
+        for field, text in texts.items():
+            if not is_valid_unicode(text or ""):
+                raise ConfigError(f"{field}: must be valid Unicode text")
         return cfg
 
     def with_overrides(self, patch: Any) -> GameConfig:

@@ -28,7 +28,8 @@ def discord_line(state: game.GameState, e: game.LogEntry) -> str | None:
     if e.event_type == "ap_tick":
         return _ap_line(state, e.amount or 1)
     if e.event_type == "game_start":
-        return f"🏁 Tank Tactics game `{state.id}` has started with {len(state.players)} tanks."
+        title = f"**{state.config.lobby_name}** (`{state.id}`)" if state.config.lobby_name else f"`{state.id}`"
+        return f"🏁 Tank Tactics game {title} has started with {len(state.players)} tanks."
     if e.event_type == "game_over":
         winners = ", ".join(f"**{name(w)}**" for w in e.details.get("winners", []))
         return f"🏆 Game over! Winner: {winners}."
