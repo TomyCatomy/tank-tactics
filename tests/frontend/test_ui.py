@@ -600,6 +600,8 @@ def test_your_games_card_folds_and_remembers_it(server, page):
     game_row.wait_for()  # open by default
     page.locator(".games-fold > summary").click()
     assert not game_row.is_visible()
+    # The toggle event that saves the choice fires asynchronously; don't reload before it has.
+    page.wait_for_function("JSON.parse(localStorage.getItem('tt.prefs') || '{}').gamesFolded === true")
     page.reload()
     page.wait_for_selector(".games-fold")
     assert not game_row.is_visible()  # still folded after a reload
