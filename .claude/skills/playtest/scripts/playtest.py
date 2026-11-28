@@ -6,11 +6,16 @@ clients do: HTTP, WebSocket and a real browser. Nothing here imports the game co
 so the rules below are an independent second opinion on the implementation.
 
     .venv/Scripts/python .claude/skills/playtest/scripts/playtest.py            # everything
-    ... playtest.py --quick                 # no browser, short fuzz (about 1 min)
+    ... playtest.py --quick                 # no browser, short fuzz (about 10 s)
+    ... playtest.py --jobs 1                # one scenario at a time on one server, as before parallel runs
     ... playtest.py --only fog,jury         # some areas
     ... playtest.py --seed 123              # reproduce a fuzz failure
     ... playtest.py --list                  # show every scenario
     ... playtest.py --strict                # CI: a skipped scenario (no browser) is a harness error
+
+Scenarios run at the same time (--jobs, default the CPU count up to 8), each on a server of its own so the
+server's unhandled exceptions are still blamed on the right scenario; browser ones run one by one meanwhile.
+The random games are shared out over --jobs servers too.
 
 Exit code: 0 = all passed, 1 = something failed, 2 = the harness itself could not run.
 """
@@ -19,6 +24,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import queue
 import random
 import re
 import shutil
@@ -156,8 +162,8 @@ class Failed(Exception):
 class T:
     """One scenario's helpers. Checks record a failure and carry on where they safely can."""
 
-    def __init__(self, h: "Harness", name: str):
-        self.h, self.name, self.srv, self.failures, self.checks = h, name, h.main, [], 0
+    def __init__(self, h: "Harness", name: str, srv: Server | None = None):
+        self.h, self.name, self.srv, self.failures, self.checks = h, name, srv or h.main, [], 0
         self.rng = random.Random(f"{h.seed}:{name}")
         self._lock = threading.Lock()
 
@@ -292,9 +298,10 @@ def names_are_validated(t: T):
     join = lambda n: t.req("POST", f"/api/games/{host.game_id}/join", json={"name": n})
     t.err(join("SPACED out"), 400, "invalid_name", "duplicate name differing only by case")
     t.good(join("Other"), "unique name")
-    raw = json.dumps({"name": "bad\ud800name"}).encode()  # hostile unicode must never be a 500
-    r = t.req("POST", "/api/games", content=raw, headers={"content-type": "application/json"})
-    t.ok(r.status_code < 500, f"name with a broken unicode character crashed the server: {r.status_code}")
+    for name in ("bad\ud800name", "nul\u0000byte"):  # text the database can't store is a clean 400 (NOTES.md 41)
+        raw = json.dumps({"name": name}).encode()
+        r = t.req("POST", "/api/games", content=raw, headers={"content-type": "application/json"})
+        t.err(r, 400, "bad_request", f"name {name!r}")
 
 
 @scenario("lobby")
@@ -990,10 +997,10 @@ def chat_validation(t: T):
     for text in ("<img src=x onerror=alert(1)>", "🙂 坦克 مرحبا", "line\nbreak", "null"):
         t.good(chat({"text": text}), f"chat {text!r}")
         t.ok(any(m["text"] == text for m in t.view(b)["messages"]), f"{text!r} arrives unchanged")
-    for text in ("nul\u0000byte", "\ud800"):  # hostile unicode must never be a 500
+    for text in ("nul\u0000byte", "\ud800"):  # text the database can't store is a clean 400 (NOTES.md 41)
         body = json.dumps({"text": text}).encode()
         r = t.req("POST", f"/api/games/{a.game_id}/chat", a, content=body, headers={"content-type": "application/json"})
-        t.ok(r.status_code < 500, f"chat with {text!r} crashed the server: {r.status_code}")
+        t.err(r, 400, "bad_request", f"chat with {text!r}")
 
 
 @scenario("chat")
@@ -1335,13 +1342,49 @@ def random_action(rng: random.Random, m: Model, actor: str, ids: list[str]) -> d
 
 
 def fuzz(t: T, games: int) -> None:
+    """Play ``games`` random games. With --jobs > 1 they're shared out over that many servers of their own;
+    each game is seeded by its number alone, so the games, and what's reported, are the same either way."""
+    workers = min(t.h.jobs, games)
+    if workers <= 1:
+        outcomes = [fuzz_game(T(t.h, t.name, t.srv), g) for g in range(games)]
+    else:
+        with ThreadPoolExecutor(workers) as ex:
+            servers = list(ex.map(lambda i: t.h.spawn(f"fuzz{i}"), range(workers)))
+        free: queue.Queue[Server] = queue.Queue()
+        for s in servers:
+            free.put(s)
+
+        def one(g: int) -> tuple[T, int]:
+            srv = free.get()
+            try:
+                return fuzz_game(T(t.h, t.name, srv), g)
+            finally:
+                free.put(srv)
+
+        with ThreadPoolExecutor(workers) as ex:
+            outcomes = list(ex.map(one, range(games)))
+        for s in servers:
+            if s.tracebacks():
+                t.fail(f"fuzz server {s.name} logged {s.tracebacks()} unhandled exception(s):\n{s.log_tail(12)}")
+            s.stop()
     played = 0
-    for g in range(games):
-        cfg = FUZZ_CONFIGS[g % len(FUZZ_CONFIGS)]
-        rng = random.Random(f"{t.h.seed}:{g}")
-        n = rng.randint(2, 6)
-        if g % len(FUZZ_CONFIGS) == 7:
-            n = rng.randint(2, 4)
+    for sub, n in outcomes:  # in game order, so the report reads the same whatever --jobs is
+        t.failures.extend(sub.failures)
+        t.checks += sub.checks
+        played += n
+    t.ok(played > 0, "fuzz played nothing")
+    t.h.stats["fuzz_actions"] = t.h.stats.get("fuzz_actions", 0) + played
+
+
+def fuzz_game(t: T, g: int) -> tuple[T, int]:
+    """One random game, checked against the model; returns its own checks and how many actions it played."""
+    played = 0
+    cfg = FUZZ_CONFIGS[g % len(FUZZ_CONFIGS)]
+    rng = random.Random(f"{t.h.seed}:{g}")
+    n = rng.randint(2, 6)
+    if g % len(FUZZ_CONFIGS) == 7:
+        n = rng.randint(2, 4)
+    try:
         seats = t.game(n, merge({"start": {"ap": 20}}, cfg))
         by_id = {s.id: s for s in seats}
         ids = list(by_id)
@@ -1364,8 +1407,9 @@ def fuzz(t: T, games: int) -> None:
                 break
             if m.status != "active":
                 break
-    t.ok(played > 0, "fuzz played nothing")
-    t.h.stats["fuzz_actions"] = t.h.stats.get("fuzz_actions", 0) + played
+    except Failed:  # already recorded; the other games still run
+        pass
+    return t, played
 
 
 def check_against_model(t: T, m: Model, seats: list[Seat], where: str, step: int) -> bool:
@@ -1743,15 +1787,20 @@ class Harness:
     def __init__(self, args):
         self.seed = args.seed if args.seed is not None else random.randrange(1_000_000)
         self.fuzz_games = args.fuzz_games if args.fuzz_games is not None else (8 if args.quick else 32)
+        self.jobs = max(1, args.jobs)
         self.work = Path(tempfile.mkdtemp(prefix="tt-playtest-"))
         self.main = Server(self.work, "main")
         self.extra: list[Server] = []
         self.browser: Browser | None = None
         self.stats: dict[str, int] = {}
+        self._lock = threading.Lock()
 
     def spawn(self, name: str, **env) -> Server:
-        srv = Server(self.work, name, **env)
-        self.extra.append(srv)
+        with self._lock:  # scenarios spawn from several threads; every server gets a directory of its own
+            taken = {s.name for s in self.extra}
+            unique = next(n for n in (name, *(f"{name}-{i}" for i in range(2, 1000))) if n not in taken)
+            srv = Server(self.work, unique, **env)
+            self.extra.append(srv)
         srv.start()
         return srv
 
@@ -1764,6 +1813,88 @@ class Harness:
         shutil.rmtree(self.work, ignore_errors=True)
 
 
+def run_scenario(h: Harness, srv: Server, area: str, name: str, fn: Callable[[T], None]) -> dict:
+    """Run one scenario on ``srv``. Nothing else uses that server meanwhile, so its tracebacks are this scenario's."""
+    t = T(h, name, srv)
+    before = srv.tracebacks()
+    t0 = time.monotonic()
+    try:
+        fn(t)
+    except Failed:
+        pass
+    except Exception as e:
+        t.fail(f"{type(e).__name__}: {e}\n" + "".join(traceback.format_exc(limit=-3)))
+    new_tb = srv.tracebacks() - before
+    if new_tb:
+        t.fail(f"server logged {new_tb} unhandled exception(s):\n{srv.log_tail(12)}")
+    dt = time.monotonic() - t0
+    if srv.proc.poll() is not None:
+        print(f"HARNESS: the {srv.name} server died during {area}/{name}; restarting it")
+        t.fail("the server process exited during this scenario")
+        srv.start()
+    return {"area": area, "scenario": name, "passed": not t.failures, "checks": t.checks,
+            "seconds": round(dt, 2), "failures": t.failures}
+
+
+class Printer:
+    """Prints results in scenario order, whatever order they finish in."""
+
+    def __init__(self, n: int):
+        self.done: list[dict | None] = [None] * n
+        self.next = 0
+        self._lock = threading.Lock()
+
+    def put(self, i: int, r: dict) -> None:
+        with self._lock:
+            self.done[i] = r
+            while self.next < len(self.done) and self.done[self.next] is not None:
+                show(self.done[self.next])
+                self.next += 1
+
+
+def show(r: dict) -> None:
+    print(f"  {'PASS' if r['passed'] else 'FAIL'}  {r['area']}/{r['scenario']} ({r['checks']} checks, {r['seconds']:.1f}s)",
+          flush=True)
+    for f in r["failures"][:5]:
+        print("        - " + f.replace("\n", "\n          "))
+    if len(r["failures"]) > 5:
+        print(f"        ... and {len(r['failures']) - 5} more")
+
+
+def run_all(h: Harness, todo: list[tuple[int, tuple]], out: Printer) -> None:
+    """Browser scenarios run one at a time on this thread (Playwright's sync API stays on the thread that
+    started it), against the main server. With --jobs N the others run meanwhile on N lanes, each a thread
+    with a server of its own, so their sleeps and ticks overlap; the fuzz and the timed ones start first."""
+    browser = [(i, s) for i, s in todo if "browser" in s[3]]
+    rest = [(i, s) for i, s in todo if "browser" not in s[3]]
+    if h.jobs == 1 or not rest:
+        for i, (area, name, fn, _tags) in todo:
+            out.put(i, run_scenario(h, h.main, area, name, fn))
+        return
+    lanes = min(h.jobs, len(rest))
+    with ThreadPoolExecutor(lanes) as ex:
+        servers = list(ex.map(lambda k: h.spawn(f"lane{k + 1}"), range(lanes)))
+    work: queue.Queue = queue.Queue()
+    for item in sorted(rest, key=lambda x: (x[1][0] != "fuzz", "timed" not in x[1][3], x[0])):
+        work.put(item)
+
+    def lane(srv: Server) -> None:
+        while True:
+            try:
+                i, (area, name, fn, _tags) = work.get_nowait()
+            except queue.Empty:
+                return
+            out.put(i, run_scenario(h, srv, area, name, fn))
+
+    threads = [threading.Thread(target=lane, args=(s,), daemon=True) for s in servers]
+    for th in threads:
+        th.start()
+    for i, (area, name, fn, _tags) in browser:
+        out.put(i, run_scenario(h, h.main, area, name, fn))
+    for th in threads:
+        th.join()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--quick", action="store_true", help="skip the browser, shorter fuzz")
@@ -1771,6 +1902,9 @@ def main() -> int:
     ap.add_argument("--only", help="comma-separated areas or scenario names")
     ap.add_argument("--seed", type=int, help="fuzz seed, printed on every run")
     ap.add_argument("--fuzz-games", type=int)
+    ap.add_argument("--jobs", type=int, default=min(os.cpu_count() or 1, 8),
+                    help="scenarios run at once, each on a server of its own; 1 = one at a time on one server, "
+                         "as before (default: the CPU count, at most 8)")
     ap.add_argument("--out", help="write a JSON report here")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--strict", action="store_true", help="exit 2 if any scenario was skipped (for CI)")
@@ -1789,10 +1923,9 @@ def main() -> int:
         return 2
 
     h = Harness(args)
-    results: list[dict] = []
     skipped: list[str] = []
     started = time.monotonic()
-    print(f"Tank Tactics playtest, seed {h.seed}")
+    print(f"Tank Tactics playtest, seed {h.seed}, {h.jobs} job(s)", flush=True)
     try:
         try:
             h.main.start()
@@ -1806,35 +1939,19 @@ def main() -> int:
             except Exception as e:
                 print(f"Browser unavailable, skipping browser scenarios: {e}")
                 no_ui = True
-        for area, name, fn, tags in chosen:
-            if "browser" in tags and no_ui:
-                skipped.append(f"{area}/{name}")
-                continue
-            t = T(h, name)
-            before = h.main.tracebacks()
-            t0 = time.monotonic()
-            try:
-                fn(t)
-            except Failed:
-                pass
-            except Exception as e:
-                t.fail(f"{type(e).__name__}: {e}\n" + "".join(traceback.format_exc(limit=-3)))
-            new_tb = h.main.tracebacks() - before
-            if new_tb:
-                t.fail(f"server logged {new_tb} unhandled exception(s):\n{h.main.log_tail(12)}")
-            dt = time.monotonic() - t0
-            results.append({"area": area, "scenario": name, "passed": not t.failures, "checks": t.checks,
-                            "seconds": round(dt, 2), "failures": t.failures})
-            print(f"  {'PASS' if not t.failures else 'FAIL'}  {area}/{name} ({t.checks} checks, {dt:.1f}s)")
-            for f in t.failures[:5]:
-                print("        - " + f.replace("\n", "\n          "))
-            if len(t.failures) > 5:
-                print(f"        ... and {len(t.failures) - 5} more")
-            if h.main.proc.poll() is not None:
-                print("HARNESS: the main server died; restarting it")
-                t.fail("the server process exited during this scenario")
-                results[-1].update(passed=False, failures=t.failures)
-                h.main.start()
+        todo = []
+        for s in chosen:
+            if "browser" in s[3] and no_ui:
+                skipped.append(f"{s[0]}/{s[1]}")
+            else:
+                todo.append((len(todo), s))
+        out = Printer(len(todo))
+        try:
+            run_all(h, todo, out)
+        except RuntimeError as e:  # a lane's server wouldn't start
+            print(f"HARNESS ERROR: {e}")
+            return 2
+        results = [r for r in out.done if r is not None]
     finally:
         h.cleanup()
 

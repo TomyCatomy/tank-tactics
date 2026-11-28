@@ -15,6 +15,10 @@ away, junk text and JavaScript errors. Findings that the baseline also has are r
     ... inspect_ui.py --baseline none --out <dir>            # no comparison, current only
     ... inspect_ui.py --devices iphone,desktop --only lobby,game --out <dir>
     ... inspect_ui.py --strict --out <dir>                   # CI: no WebKit is a harness error, not a fallback
+    ... inspect_ui.py --jobs 1 --out <dir>                   # one device after another in this process
+
+Devices are captured at the same time (--jobs, default the CPU count up to 8), each by a process of its own
+with its own browsers, against the same two servers and games; the report is the same either way.
 
 Writes <out>/report.md (read this first), <out>/report.json and <out>/<device>/<screen>.png comparisons.
 Exit code: 0 = no new findings, 1 = new findings, 2 = the harness could not run.
@@ -24,6 +28,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -31,6 +36,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Callable, Iterator
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -437,6 +443,9 @@ def g_named(pg, url, fx, api):
     yield "named-join"
     open_seat(pg, url, seats[0])
     yield "named-lobby"
+    # Let the lobby's own requests (the schedule preview) finish first: WebKit reports one cut off by
+    # navigating away as a JavaScript error, which happens more often on a busy machine.
+    pg.wait_for_load_state("networkidle")
     pg.goto(url)
     pg.wait_for_selector(".home-games")
     settle(pg)
@@ -462,7 +471,8 @@ class Version:
 
     def start(self) -> None:
         self.srv.start()
-        self.api = Api(self.srv.url)
+        self.url = self.srv.url
+        self.api = Api(self.url)
         self.fx = make_fixtures(self.api)
         self.ids = game_ids(self.fx)
 
@@ -483,7 +493,7 @@ def capture(browsers, device: str, version: Version, group: str, outdir: Path) -
     pg.on("dialog", lambda d: d.dismiss())
     shots: dict[str, dict] = {}
     try:
-        for name in GROUPS[group](pg, version.srv.url, version.fx, version.api):
+        for name in GROUPS[group](pg, version.url, version.fx, version.api):
             while name in shots:
                 name += "-again"
             raw = outdir / "raw" / device / f"{name}.{version.label}"
@@ -503,6 +513,127 @@ def capture(browsers, device: str, version: Version, group: str, outdir: Path) -
     finally:
         ctx.close()
     return shots
+
+
+def launch(pw, engines: set[str], strict: bool, notes: list[str]) -> dict[str, tuple | None]:
+    """The browsers for ``engines``, as {engine: (browser, engine it really is)}; raises RuntimeError if one is missing."""
+    browsers: dict[str, tuple | None] = {}
+    for engine in sorted(engines):
+        try:
+            kw = {"channel": "msedge"} if engine == "chromium" else {}
+            try:
+                browsers[engine] = (getattr(pw, engine).launch(**kw), engine)
+            except Exception:
+                browsers[engine] = (getattr(pw, engine).launch(), engine)
+        except Exception as e:
+            if engine == "webkit" and not strict:
+                notes.append(f"WebKit unavailable ({str(e).splitlines()[0]}); iPhone devices ran in Chromium instead, so "
+                             "iOS-only problems can't show up. Fix with: .venv/Scripts/python -m playwright install webkit")
+                browsers[engine] = None
+            else:
+                raise RuntimeError(f"no {engine} browser: {e}") from e
+    if browsers.get("webkit", 1) is None:
+        browsers["webkit"] = browsers.get("chromium") or (pw.chromium.launch(), "chromium")
+    return browsers
+
+
+def inspect_device(device: str, spec: dict) -> dict:
+    """Capture, compare and compose every screen of ``spec['groups']`` on one device, with a Playwright of its own.
+
+    Returns {"screens": [...], "notes": [...], "log": [...], "error": str | None}. The images always go
+    through a Chromium page, so they come out the same whether devices run in one process or many."""
+    from playwright.sync_api import sync_playwright
+    out, groups = Path(spec["out"]), spec["groups"]
+    versions = [SimpleNamespace(**v, api=Api(v["url"])) for v in spec["versions"]]
+    two = len(versions) == 2
+    res: dict = {"screens": [], "notes": [], "log": [], "error": None}
+    pw = sync_playwright().start()
+    browsers: dict = {}
+    try:
+        try:
+            browsers = launch(pw, {DEVICES[device][0], "chromium"}, spec["strict"], res["notes"])
+        except RuntimeError as e:
+            res["error"] = str(e)
+            return res
+        tool = browsers["chromium"][0].new_page()
+        for group in groups:
+            caps = {v.label: capture(browsers, device, v, group, out) for v in versions}
+            names = list(dict.fromkeys(n for c in caps.values() for n in c))
+            for name in names:
+                cur, base = caps["current"].get(name), caps.get("baseline", {}).get(name)
+                entry = {"device": device, "screen": name, "group": group}
+                if cur is None:
+                    entry.update(only_in="baseline", findings_new=[], findings_pre=[], findings_fixed=[], changed=None)
+                else:
+                    base_keys = {key(f) for f in base["findings"]} if base else set()
+                    cur_keys = {key(f) for f in cur["findings"]}
+                    entry["findings_new"] = [f for f in cur["findings"] if key(f) not in base_keys] if base or not two else cur["findings"]
+                    entry["findings_pre"] = [f for f in cur["findings"] if key(f) in base_keys]
+                    entry["findings_fixed"] = [f for f in base["findings"] if key(f) not in cur_keys] if base else []
+                    if not two:
+                        entry["findings_new"], entry["findings_pre"] = [], cur["findings"]
+                    entry["only_in"] = "current" if (two and base is None) else None
+                    entry["changed"] = diff_ratio(tool, base and base["png"], cur["png"])
+                items = ([("baseline: " + spec["base_desc"], base and base["png"])] if two else []) + \
+                        [("current", cur and cur["png"])]
+                img = out / device / f"{name}.png"
+                compose(tool, items, img)
+                entry["image"] = str(img)
+                fulls = [(lbl, c[name]["full"]) for lbl, c in caps.items() if name in c and c[name]["full"]]
+                if fulls:
+                    fimg = out / device / f"{name}.full-page.png"
+                    compose(tool, [(f"{lbl} (whole page)", p) for lbl, p in fulls], fimg)
+                    entry["full_image"] = str(fimg)
+                res["screens"].append(entry)
+            res["log"].append(f"  {device:<17} {group:<12} {len(names)} screens")
+        tool.close()
+    finally:
+        for b in {id(x[0]): x[0] for x in browsers.values() if x}.values():
+            b.close()
+        pw.stop()
+    return res
+
+
+def inspect_devices(devices: list[str], spec: dict, jobs: int, work: Path) -> list[dict]:
+    """``inspect_device`` for each device, in order. With jobs > 1, devices run at the same time in processes of
+    their own (Playwright's sync API can't be shared between threads), against the same two servers."""
+    if jobs <= 1 or len(devices) == 1:
+        results = []
+        for d in devices:
+            results.append(inspect_device(d, spec))
+            print("\n".join(results[-1]["log"]), flush=True)
+        return results
+    results: list[dict | None] = [None] * len(devices)
+    running: list[tuple[int, subprocess.Popen, Path, Path]] = []
+    pending = list(enumerate(devices))
+    while pending or running:
+        while pending and len(running) < jobs:
+            i, d = pending.pop(0)
+            spec_file, res_file = work / f"worker-{d}.json", work / f"worker-{d}.result.json"
+            spec_file.write_text(json.dumps({**spec, "device": d, "result": str(res_file)}), encoding="utf-8")
+            log = open(work / f"worker-{d}.log", "wb")
+            running.append((i, subprocess.Popen([sys.executable, __file__, "--worker", str(spec_file)],
+                                                stdout=log, stderr=subprocess.STDOUT), res_file, work / f"worker-{d}.log"))
+            log.close()
+        time.sleep(0.2)
+        for item in [r for r in running if r[1].poll() is not None]:
+            running.remove(item)
+            i, proc, res_file, log_file = item
+            try:
+                results[i] = json.loads(res_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                tail = "\n".join(log_file.read_text(errors="replace").splitlines()[-15:])
+                results[i] = {"screens": [], "notes": [], "log": [], "error": f"the {devices[i]} worker crashed:\n{tail}"}
+    for r in results:  # in device order, as a serial run prints them
+        print("\n".join(r["log"]), flush=True)
+    return results
+
+
+def worker(spec_file: str) -> int:
+    spec = json.loads(Path(spec_file).read_text(encoding="utf-8"))
+    res = inspect_device(spec["device"], spec)
+    Path(spec["result"]).write_text(json.dumps(res), encoding="utf-8")
+    return 0
 
 
 def data_uri(path: str) -> str:
@@ -546,6 +677,9 @@ def main() -> int:
     ap.add_argument("--current", help="git ref to inspect instead of the working tree (e.g. to replay an old regression)")
     ap.add_argument("--devices", help=f"comma-separated subset of: {', '.join(DEVICES)}")
     ap.add_argument("--only", help=f"comma-separated subset of: {', '.join(GROUPS)}")
+    ap.add_argument("--jobs", type=int, default=min(os.cpu_count() or 1, 8),
+                    help="devices captured at once, each in a process of its own; 1 = one after another in this "
+                         "process, as before (default: the CPU count, at most 8)")
     ap.add_argument("--strict", action="store_true", help="exit 2 instead of falling back to Chromium when WebKit is missing (for CI)")
     args = ap.parse_args()
 
@@ -608,65 +742,17 @@ def main() -> int:
                 print(f"HARNESS ERROR: could not start the {v.label} server or set up its games: {e}")
                 return 2
 
-        from playwright.sync_api import sync_playwright
-        pw = sync_playwright().start()
-        browsers: dict[str, tuple] = {}
-        for engine in sorted({DEVICES[d][0] for d in devices}):
-            try:
-                kw = {"channel": "msedge"} if engine == "chromium" else {}
-                try:
-                    browsers[engine] = (getattr(pw, engine).launch(**kw), engine)
-                except Exception:
-                    browsers[engine] = (getattr(pw, engine).launch(), engine)
-            except Exception as e:
-                if engine == "webkit" and not args.strict:
-                    notes.append(f"WebKit unavailable ({str(e).splitlines()[0]}); iPhone devices ran in Chromium instead, so "
-                                 "iOS-only problems can't show up. Fix with: .venv/Scripts/python -m playwright install webkit")
-                    browsers[engine] = None
-                else:
-                    print(f"HARNESS ERROR: no {engine} browser: {e}")
-                    return 2
-        if browsers.get("webkit", 1) is None:
-            browsers["webkit"] = browsers.get("chromium") or (pw.chromium.launch(), "chromium")
-
-        tool = browsers[next(iter(browsers))][0].new_page()
-        screens: list[dict] = []
+        spec = {"groups": groups, "out": str(out), "strict": args.strict,
+                "base_desc": base_desc if len(versions) == 2 else None,
+                "versions": [{"label": v.label, "url": v.url, "fx": v.fx, "ids": v.ids} for v in versions]}
         t0 = time.monotonic()
-        for device in devices:
-            for group in groups:
-                caps = {v.label: capture(browsers, device, v, group, out) for v in versions}
-                names = list(dict.fromkeys(n for c in caps.values() for n in c))
-                for name in names:
-                    cur, base = caps["current"].get(name), caps.get("baseline", {}).get(name)
-                    entry = {"device": device, "screen": name, "group": group}
-                    if cur is None:
-                        entry.update(only_in="baseline", findings_new=[], findings_pre=[], findings_fixed=[], changed=None)
-                    else:
-                        base_keys = {key(f) for f in base["findings"]} if base else set()
-                        cur_keys = {key(f) for f in cur["findings"]}
-                        entry["findings_new"] = [f for f in cur["findings"] if key(f) not in base_keys] if base or len(versions) == 1 else cur["findings"]
-                        entry["findings_pre"] = [f for f in cur["findings"] if key(f) in base_keys]
-                        entry["findings_fixed"] = [f for f in base["findings"] if key(f) not in cur_keys] if base else []
-                        if len(versions) == 1:
-                            entry["findings_new"], entry["findings_pre"] = [], cur["findings"]
-                        entry["only_in"] = "current" if (len(versions) == 2 and base is None) else None
-                        entry["changed"] = diff_ratio(tool, base and base["png"], cur["png"])
-                    items = ([("baseline: " + base_desc, base and base["png"])] if len(versions) == 2 else []) + \
-                            [("current", cur and cur["png"])]
-                    img = out / device / f"{name}.png"
-                    compose(tool, items, img)
-                    entry["image"] = str(img)
-                    fulls = [(lbl, c[name]["full"]) for lbl, c in caps.items() if name in c and c[name]["full"]]
-                    if fulls:
-                        fimg = out / device / f"{name}.full-page.png"
-                        compose(tool, [(f"{lbl} (whole page)", p) for lbl, p in fulls], fimg)
-                        entry["full_image"] = str(fimg)
-                    screens.append(entry)
-                print(f"  {device:<17} {group:<12} {len(names)} screens")
-        tool.close()
-        for b in {id(x[0]): x[0] for x in browsers.values() if x}.values():
-            b.close()
-        pw.stop()
+        screens: list[dict] = []
+        for r in inspect_devices(devices, spec, max(1, args.jobs), work):
+            notes.extend(n for n in r["notes"] if n not in notes)
+            if r["error"]:
+                print(f"HARNESS ERROR: {r['error']}")
+                return 2
+            screens.extend(r["screens"])
     finally:
         for v in versions:
             v.srv.stop()
@@ -739,4 +825,4 @@ def write_report(out: Path, screens: list[dict], notes: list[str], current: str,
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(worker(sys.argv[2]) if sys.argv[1:2] == ["--worker"] else main())

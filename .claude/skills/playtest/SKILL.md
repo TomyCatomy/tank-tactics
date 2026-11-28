@@ -25,7 +25,7 @@ git status --short && git diff --stat main...HEAD
 .venv/Scripts/python -m pytest -q
 ```
 
-**3. Run the full playtest**, in the background if your tools allow it (about 2 minutes):
+**3. Run the full playtest**, in the background if your tools allow it (about 25 seconds on 8 cores, 80 with `--jobs 1`):
 
 ```bash
 .venv/Scripts/python .claude/skills/playtest/scripts/playtest.py --out <scratchpad>/playtest.json
@@ -36,18 +36,19 @@ git status --short && git diff --stat main...HEAD
 | `--quick` | No browser, short fuzz. For a fast check while iterating; don't use it for a ship decision. |
 | `--only fog,jury` | Re-run specific areas or scenario names after a fix |
 | `--seed N` | Replay the exact random games from a failed run (every run prints its seed) |
+| `--jobs N` | How many scenarios run at once, each on its own server (default: CPU count, at most 8). `--jobs 1` runs them one at a time on one server, as it used to: use it to rule out a failure that only shows up under parallel load, and report such a failure as a race either way |
 | `--fuzz-games N` | More random games. Use 100+ after changing rules in `tank_tactics/game/` |
 | `--list` | Show all scenarios |
 
 Exit code 0 means all passed, 1 means failures, 2 means the harness couldn't run. A browser that can't launch makes scenarios **SKIPPED**, which is not a pass: say so in the report, because the browser scenarios are the main coverage of `public/js/`.
 
-**4. Inspect the UI on PC and phones**, in the background alongside step 3 if you can (about 2 minutes):
+**4. Inspect the UI on PC and phones**, in the background alongside step 3 if you can (about a minute; 2½ with `--jobs 1`):
 
 ```bash
 .venv/Scripts/python .claude/skills/playtest/scripts/inspect_ui.py --out <scratchpad>/ui
 ```
 
-It starts the current working tree and a baseline (by default, where this branch left `origin/staging`) side by side, sets up the same games on both, and captures every screen: home, join, each lobby tab, rules, each game tab, the action sheets, a dead player with the jury, fog of war, game over and a closed lobby. It does this on `desktop` (1280x800), `iphone` (390x664, WebKit), `small-android` (320x568) and `iphone-landscape` (667x375). Use `--devices` / `--only` to narrow it, `--baseline <ref>` to compare with something else, and `--current <ref>` to replay an old version. Exit code 0 means no new findings, 1 means new findings, 2 means it couldn't run.
+It starts the current working tree and a baseline (by default, where this branch left `origin/staging`) side by side, sets up the same games on both, and captures every screen: home, join, each lobby tab, rules, each game tab, the action sheets, a dead player with the jury, fog of war, game over and a closed lobby. It does this on `desktop` (1280x800), `iphone` (390x664, WebKit), `small-android` (320x568) and `iphone-landscape` (667x375). It captures the devices at the same time, one process each; `--jobs 1` does them one after another. Use `--devices` / `--only` to narrow it, `--baseline <ref>` to compare with something else, and `--current <ref>` to replay an old version. Exit code 0 means no new findings, 1 means new findings, 2 means it couldn't run.
 
 Read `<out>/report.md` first. It has three parts:
 

@@ -80,7 +80,18 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install -r requirements-dev.txt
-          python -m playwright install webkit
+          echo "PLAYWRIGHT_VERSION=$(python -c 'from importlib.metadata import version; print(version("playwright"))')" >> "$GITHUB_ENV"
+      # Each Playwright release pins its own browser builds, so the downloaded WebKit is cached per
+      # release; a new release misses the cache and downloads once.
+      - name: Cache Playwright's WebKit
+        id: playwright-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/AppData/Local/ms-playwright
+          key: playwright-webkit-${{ runner.os }}-${{ env.PLAYWRIGHT_VERSION }}
+      - name: Install WebKit
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: python -m playwright install webkit
       - name: Inspect every screen against the baseline
         # Fails on findings that are new compared with the target branch (pull requests) or the
         # previous commit (pushes); --strict makes a missing WebKit an error rather than a fallback.
