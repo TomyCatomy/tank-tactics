@@ -149,6 +149,7 @@ button.help-tip:hover .help-tip-icon, button.help-tip:focus-visible .help-tip-ic
 }
 .fold[open] > summary::before { transform: rotate(45deg); }
 .fold > summary h2 { margin: 0; }
+.home-games-slot { display: contents; } /* holds the games card, which arrives in two steps */
 .home-games .fold > .plist { margin-top: 8px; }
 .home-create-actions > .error-text:empty { display: none; }
 /* Phones: tighter spacing so more fits, but the page scrolls normally. Don't lock it to the screen height:

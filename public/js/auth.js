@@ -4,6 +4,7 @@ import { fill, h } from './dom.js';
 import { toast } from './notify.js';
 import { route } from './router.js';
 import { account, saved, wipeDevice } from './storage.js';
+import { forgetView } from './views.js';
 import { GOOGLE_GSI_CLIENT, scriptURL } from './trusted.js';
 
 const loadGoogleScript = once(() => new Promise((resolve, reject) => {
@@ -123,5 +124,9 @@ export async function forgetOtherAccountsSeats() {
   const seats = deviceSeats();
   if (!seats.length) return;
   const owners = await seatOwners(seats.map((s) => s.token));
-  seats.forEach((s, i) => { if (owners[i] === 'other') saved.dropSeat(s.gid, s.token); });
+  seats.forEach((s, i) => {
+    if (owners[i] !== 'other') return;
+    saved.dropSeat(s.gid, s.token);
+    forgetView(s.token);
+  });
 }
