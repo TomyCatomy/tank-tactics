@@ -170,16 +170,19 @@ class GameService:
 
     def _put(self, state: game.GameState) -> None:
         """Install a committed state: live games stay resident, ended ones move to the archive."""
+        ended = state.status not in LIVE_STATUSES
+        chat = self.messages.get(state.id)
+        if ended and chat is None:  # read it first: no queries under ``_global``
+            old = self._archive.get(state.id)
+            chat = old[1] if old else self.store.load_messages(state.id)
         with self._global:
-            if state.status in LIVE_STATUSES:
+            if not ended:
                 self.games[state.id] = state
                 return
             self.games.pop(state.id, None)
-            msgs = self.messages.pop(state.id, None)
-            if msgs is None:
-                old = self._archive.get(state.id)
-                msgs = old[1] if old else self.store.load_messages(state.id)
-            self._archive[state.id] = (state, msgs)
+            chat = self.messages.pop(state.id, chat)
+            assert chat is not None
+            self._archive[state.id] = (state, chat)
             self._remember(state.id)
 
     def authenticate(self, game_id: str, token: Any) -> str:
@@ -456,7 +459,8 @@ class GameService:
                 self._mutate(game_id, lambda s: game.advance_time(s, self.clock(), self.rng))
 
     def seconds_until_next_due(self) -> float | None:
-        dues = [d for d in (game.next_due_at(s) for s in self.games.values()) if d is not None]
+        states = list(self.games.values())  # a copy: other threads add and remove games
+        dues = [d for d in map(game.next_due_at, states) if d is not None]
         return max(0.0, min(dues) - self.clock()) if dues else None
 
     # -- chat -------------------------------------------------------------------

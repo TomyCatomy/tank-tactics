@@ -10,11 +10,15 @@ Instead, when one turns out to have been dropped (Neon closes them when its comp
 suspends), the pool is emptied and the operation runs once more on a new one. The
 drop can come after the commit and before its reply, so every write must be safe to
 run twice: either it is by nature, or it passes a ``replay`` version that is.
+
+On Postgres, operations run concurrently. The order that matters, that of the changes
+to one game, is kept by the service, which holds the game's mutex across each of them.
 """
 from __future__ import annotations
 
 import logging
 import threading
+from contextlib import nullcontext
 from typing import Callable, Sequence, TypeVar
 
 from opentelemetry import trace
@@ -43,10 +47,9 @@ class StoreBase:
         # ``insert`` with ``on_conflict_do_update`` / ``do_nothing``.
         self._insert = postgresql.insert if self._postgres else sqlite.insert
         _create_tables(schema_engine or engine)
-        # SQLite allows one writer; serialising here also makes the in-memory
-        # database (a single shared connection) safe to use from several threads,
-        # and keeps writes to a game in commit order on Postgres too.
-        self._lock = threading.Lock()
+        # SQLite allows one writer; serialising also makes the in-memory database (a
+        # single shared connection) safe to use from several threads.
+        self._serialised = nullcontext() if self._postgres else threading.Lock()
 
     @property
     def engine(self) -> Engine:
@@ -76,7 +79,7 @@ class StoreBase:
                 raise
 
     def _once(self, work: Work[T], retry_if_dropped: bool) -> T:
-        with self._lock, self._engine.connect() as conn:
+        with self._serialised, self._engine.connect() as conn:
             driver = conn.connection.driver_connection
             try:
                 with conn.begin():  # on Postgres, this sends nothing

@@ -33,6 +33,8 @@ async def live(ws: WebSocket, game_id: str) -> None:
 
     hub.connect(game_id, ws, player_id)
     try:
+        # A finished game may have to be read from the database: not on the event loop.
+        await asyncio.to_thread(hub.service.get, game_id)
         await hub.send_state(game_id, ws, player_id)
         while True:
             if await ws.receive_text() == "ping":

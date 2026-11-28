@@ -66,7 +66,7 @@ def _postgres_engine(url: str, **connect_args: Any) -> Engine:
         # connections when its compute suspends; the store retries on a new one.
         pool_recycle=1800,  # a reconnect costs several round trips, so not often
         pool_use_lifo=True,  # reuse the warmest connection and let spare ones age out
-        pool_size=5,
+        pool_size=10,  # requests for different games use the database at the same time
         max_overflow=5,
         hide_parameters=True,
     )

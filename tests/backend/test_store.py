@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from sqlalchemy import text
@@ -50,6 +51,50 @@ def test_saving_only_the_changes_matches_the_database_to_memory(db):
     svc.vote(gid, c, d)
     svc.vote(gid, c, a)
     assert svc.store.load_game(gid) == svc.games[gid]
+    svc.store.close()
+
+
+# -- concurrency ---------------------------------------------------------------------------
+
+
+def test_games_changed_at_once_all_reach_the_database(db):
+    svc, clock = make_service(db, action_rate_per_second=1000, chat_rate_per_10s=1000)
+    games = [setup_game(svc, names=("Ann", "Bob")) for _ in range(4)]
+    for gid, (a, b), _ in games:
+        place(svc, gid, {a: (0, 0), b: (5, 5)})
+        game.get_player(svc.games[gid], a).ap = 20
+        svc.store.save(svc.games[gid])
+
+    def play(item):
+        gid, (a, b), _ = item
+        for step in range(6):
+            svc.act(gid, a, {"type": "move", "to": [(step + 1) % 2, 0]})
+            svc.send_message(gid, b, None, f"{step}")
+            svc.sign_in(f"sub-{gid}", "Ann")
+
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(play, games))
+    for gid, _, _ in games:
+        assert svc.store.load_game(gid) == svc.games[gid]
+        assert svc.store.load_messages(gid) == svc.messages[gid]
+    svc.store.close()
+
+
+def test_a_slow_write_to_one_game_holds_up_no_other(db):
+    if "://" not in db:
+        pytest.skip("SQLite takes one writer at a time")
+    svc, clock = make_service(db)
+    (slow, (a, _), _), (other, (c, _), _) = (setup_game(svc, names=("Ann", "Bob")) for _ in range(2))
+    admin = database.make_engine(db)
+    with ThreadPoolExecutor(2) as pool:
+        with admin.connect().execution_options(isolation_level="READ COMMITTED") as conn, conn.begin():
+            conn.execute(text("SELECT 1 FROM games WHERE id = :id FOR UPDATE"), {"id": slow})
+            blocked = pool.submit(svc.send_message, slow, a, None, "waiting")
+            pool.submit(svc.send_message, other, c, None, "through").result(timeout=10)
+            assert svc.user_games("nobody") == []  # reads go through too
+            assert not blocked.done()
+        assert blocked.result(timeout=10).text == "waiting"
+    admin.dispose()
     svc.store.close()
 
 
