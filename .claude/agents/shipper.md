@@ -1,6 +1,6 @@
 ---
 name: shipper
-description: Ships a finished feature branch in two runs. "open" checks every commit, pushes and opens the pull request into staging. "review", after CI has finished, reads CI's playtest report and screenshots and writes the ship verdict and seed into the pull request. It doesn't fix code, and it hands back anything that needs judgement about the change itself.
+description: Ships a finished feature branch in two runs. "open" pushes and opens the pull request into staging, then runs the local tests on every commit while CI starts. "review", after CI has finished, reads CI's playtest report and screenshots and writes the ship verdict and seed into the pull request. It doesn't fix code, and it hands back anything that needs judgement about the change itself.
 model: sonnet
 ---
 
@@ -13,11 +13,15 @@ The parent tells you the mode (`open` or `review`), the worktree path, the branc
 ## Mode: open
 
 1. **Check the branch.** Run `git status --short` (it must be clean) and `git log --oneline origin/staging..HEAD`. If the branch is behind `origin/staging`, rebase it onto `origin/staging`. If the rebase conflicts, stop and hand back.
-2. **Check the earlier commits.** CI only tests the tip. If there is more than one commit, run `git rebase --exec "<python> -m pytest -q -m 'not ui'" origin/staging`, which runs the fast tests on every commit.
-3. **Run a long fuzz if rules changed.** If the diff touches `tank_tactics/game/`, run `.claude/skills/playtest/scripts/playtest.py --fuzz-games 100 --out <scratchpad>/fuzz.json` in the background, since CI fuzzes fewer games. If it fails, hand back.
-4. **Push** with `git push -u origin <branch>`, or `--force-with-lease` if you rebased a branch that was already pushed. Never push to any other branch.
-5. **Open the pull request** into `staging`: `gh pr create --base staging --head <branch>`. The tool that creates pull requests in the host app uses the thread's own checkout, not this worktree. The body describes the change, says `Playtest: waiting for CI`, and ends with the attribution line you were given. If a PR already exists for the branch, update its body.
-6. **Report and stop.** Don't wait for CI. The parent watches the pull request and starts you again in `review` mode once its checks finish.
+2. **Push** with `git push -u origin <branch>`, or `--force-with-lease` if you rebased a branch that was already pushed. Never push to any other branch.
+3. **Open the pull request** into `staging`: `gh pr create --base staging --head <branch>`. The tool that creates pull requests in the host app uses the thread's own checkout, not this worktree. The body describes the change, says `Playtest: waiting for CI`, and ends with the attribution line you were given. If a PR already exists for the branch, update its body. CI starts now, so the local checks below run alongside it instead of before it.
+4. **Run the local checks**, so a broken branch is caught in seconds rather than after CI's round trip. Read only the summary line and any failures.
+   - **Fast tests on the tip, always:** `pytest -q -m "not ui"` (about 10 seconds).
+   - **Fast tests on every earlier commit**, if there is more than one commit, because CI only tests the tip. Check each one out without rewriting anything: `for c in $(git rev-list --reverse origin/staging..HEAD~1); do git checkout -q $c && <python> -m pytest -q -m "not ui" || break; done; git checkout -q <branch>`.
+   - **Browser tests, only if the diff touches `public/` or `tank_tactics/api/`:** `pytest -q -m ui` (about 2 minutes, in the background alongside the rest).
+   - **A long fuzz, only if the diff touches `tank_tactics/game/`:** `.claude/skills/playtest/scripts/playtest.py --fuzz-games 100 --out <scratchpad>/fuzz.json` in the background, since CI fuzzes fewer games.
+   If a browser test fails, re-run just that test once: if it passes, report it as flaky rather than as a failure.
+5. **Report and stop.** If a check failed, hand back with the failing test, its error and the commit. Otherwise say the local checks passed. Don't wait for CI. The parent watches the pull request and starts you again in `review` mode once its checks finish.
 
 ## Mode: review
 
@@ -47,7 +51,7 @@ Stop and report to the parent, without fixing anything, if any of these happens:
 - The branch is dirty, the rebase conflicts, the harness can't run, a CI job failed for a reason other than a test (setup, timeout), or the artifacts are missing.
 - Anything else where you'd have to guess what the user wants.
 
-In `open` mode, if you hand back before step 4, don't push or open the PR. In `review` mode, still write the verdict into the pull request, as **Not safe to ship** with the problems listed.
+In `open` mode, if you hand back before step 2 (a dirty branch or a rebase conflict), don't push or open the PR. A failure in the local checks comes after the push: leave the PR open, since the parent will push a fix to it. In `review` mode, still write the verdict into the pull request, as **Not safe to ship** with the problems listed.
 
 ## A release
 
@@ -61,7 +65,7 @@ Keep it short:
 Mode: open / review
 Verdict: Safe to ship / Not safe to ship: N problems (seed S)   (review only)
 PR: <full URL>, head <SHA>   (or "not opened: <reason>")
-Tested: per-commit check N commits OK; CI tests X passed, playtest Y/Z scenarios, UI N screens, K images looked at
+Tested: local fast tests X passed on the tip, per-commit check N commits OK, browser tests X passed or "not run"; CI tests X passed, playtest Y/Z scenarios, UI N screens, K images looked at
 Not tested: skipped items, or "nothing skipped"
 Needs the parent: each issue in a player's words, with file:line or the full image path, and how to reproduce it
 ```
