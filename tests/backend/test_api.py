@@ -126,7 +126,8 @@ def test_lobby_flow_info_config_remove_chat(api):
     ann, bob, cat = new_game(client)
     gid = ann["game_id"]
     info = client.get(f"/api/games/{gid}").json()
-    assert info == {"id": gid, "status": "lobby", "host": "Ann", "player_count": 3, "max_players": 64}
+    assert info == {"id": gid, "lobby_name": None, "status": "lobby", "host": "Ann", "player_count": 3,
+                    "max_players": 64}
 
     assert client.post(f"/api/games/{gid}/config", headers=auth(ann), json={"config": {"start": {"hp": 5}}}).status_code == 200
     state = client.get(f"/api/games/{gid}/state", headers=auth(bob)).json()
@@ -170,6 +171,23 @@ def test_payload_field_names(api):
                           "effective_summary"}
     d = client.get("/api/defaults").json()
     assert "Asia/Jerusalem" in d["timezones"] and d["config"]["ap"]["rrule"] == "FREQ=DAILY"
+
+
+def test_host_names_the_lobby(api):
+    client, _, _ = api
+    ann = client.post("/api/games", json={"name": "Ann", "config": {"lobby_name": "  Friday   night "}}).json()
+    gid = ann["game_id"]
+    assert client.get(f"/api/games/{gid}").json()["lobby_name"] == "Friday night"
+    bob = client.post(f"/api/games/{gid}/join", json={"name": "Bob"}).json()
+    url = f"/api/games/{gid}/config"
+    assert client.post(url, json={"config": {"lobby_name": "Mine"}}, headers=auth(bob)).status_code == 400  # host only
+    for bad in ('"' + "x" * 41 + '"', "5", r'"\ud800"'):  # raw JSON: the client can't encode a lone surrogate
+        r = client.post(url, content=f'{{"config": {{"lobby_name": {bad}}}}}',
+                        headers={**auth(ann), "Content-Type": "application/json"})
+        assert r.status_code == 400 and r.json()["error"]["code"] == "invalid_config", bad
+    for sent, stored in (("x" * 40, "x" * 40), ("   ", None), ("Rematch", "Rematch"), (None, None)):
+        assert client.post(url, json={"config": {"lobby_name": sent}}, headers=auth(ann)).status_code == 200
+        assert client.get(f"/api/games/{gid}").json()["lobby_name"] == stored
 
 
 def test_leave_and_close_endpoints(api):

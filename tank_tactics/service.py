@@ -241,7 +241,7 @@ class GameService:
         """What someone holding just the invite link may see before joining."""
         s = self._game(game_id)
         host = next((p.name for p in s.players if p.is_host), None)
-        return {"id": s.id, "status": s.status, "host": host, "player_count": len(s.players),
+        return {"id": s.id, "lobby_name": s.config.lobby_name, "status": s.status, "host": host, "player_count": len(s.players),
                 "max_players": s.config.players.maximum}
 
     def update_config(self, game_id: str, player_id: str, patch: Any) -> None:
@@ -322,7 +322,8 @@ class GameService:
     def user_games(self, user_id: str) -> list[dict[str, Any]]:
         """The seats an account holds, newest game first."""
         return [
-            {"game_id": s.game_id, "player_id": s.player_id, "name": s.name, "status": s.status, "is_host": s.is_host}
+            {"game_id": s.game_id, "lobby_name": s.lobby_name, "player_id": s.player_id, "name": s.name,
+             "status": s.status, "is_host": s.is_host}
             for s in self.store.user_seats(user_id)
         ]
 

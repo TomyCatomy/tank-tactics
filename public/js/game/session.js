@@ -138,6 +138,7 @@ function onState(st) {
   if (!creds.playerId || !creds.name) {
     saved.set(G.gid, { ...creds, token: G.token, playerId: st.viewer_id, name: me()?.name });
   }
+  saved.setLobbyName(G.gid, st.game.config.lobby_name); // for the start page's list of games
   if (prev) {
     for (const e of st.log) {
       const n = e.id > (G.lastLogId ?? Infinity) && notificationFor(e, st.viewer_id);

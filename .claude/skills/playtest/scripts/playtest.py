@@ -437,6 +437,23 @@ def config_update_applies_and_resets_stats(t: T):
 
 
 @scenario("config")
+def lobby_names(t: T):
+    h, b = t.lobby(2, {"lobby_name": "  Friday   night "})
+    info = lambda: t.req("GET", f"/api/games/{h.game_id}").json()["lobby_name"]
+    t.eq(info(), "Friday night", "the name is tidied and shown to invitees")
+    t.err(t.post(b, "config", {"config": {"lobby_name": "Mine"}}), 400, "forbidden", "only the host renames")
+    for bad in ("x" * 41, 5, True, ["a"]):
+        t.err(t.post(h, "config", {"config": {"lobby_name": bad}}), 400, "invalid_config", f"lobby name {bad!r}")
+    t.good(t.post(h, "config", {"config": {"lobby_name": "🙂 坦克 night"}}), "rename")
+    t.good(t.post(h, "config", {"config": {"jury": {"enabled": True}}}), "unrelated change")
+    t.eq(info(), "🙂 坦克 night", "other settings keep the name")
+    t.good(t.post(h, "start"), "start")
+    t.err(t.post(h, "config", {"config": {"lobby_name": "Late"}}), 400, "not_lobby", "rename after the start")
+    t.eq(t.view(b)["game"]["config"]["lobby_name"], "🙂 坦克 night", "players see the name in the game")
+    t.good(t.post(t.lobby(1)[0], "config", {"config": {"lobby_name": "   "}}), "a blank name means unnamed")
+
+
+@scenario("config")
 def discord_connect_round_trip(t: T):
     """The host's "Connect to Discord" trip, up to Discord (which can't be played here): the
     authorize link, and coming back cancelled, unknown or reused. The code exchange itself is

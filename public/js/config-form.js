@@ -8,6 +8,7 @@ const DAY = 86_400;
 // up front, the rest under "Advanced rules"; `wide` ones span a whole row of the grid. An int
 // field with `scale` is shown in bigger units: the server value is the shown value × scale.
 const FIELDS = [
+  { k: 'lobby_name', label: 'Lobby name', type: 'text', nullable: true, hint: 'Optional', main: true, wide: true, maxlength: 40 },
   { k: 'fog_of_war', label: 'Fog of war', type: 'select', main: true, wide: true,
     options: [['off', 'Off: everything public'], ['alliance', 'Alliance: hide AP counts & gifts']] },
   { k: 'ap.schedule', type: 'schedule', main: true }, // writes ap.rrule + ap.timezone (see scheduleEditor)
@@ -55,7 +56,7 @@ function fieldInput(f, value, disabled) {
     ? h('select', { disabled }, f.options.map(([val, lab]) => h('option', { value: val, selected: value === val }, lab)))
     : f.type === 'int'
       ? wholeNumberInput({ value: value == null ? '' : value / (f.scale || 1), disabled, placeholder })
-      : h('input', { type: 'text', value: value ?? '', disabled, placeholder });
+      : h('input', { type: 'text', value: value ?? '', disabled, placeholder, maxlength: f.maxlength, dir: 'auto' });
   const hint = f.hint && !f.nullable ? h('div', { class: 'hint' }, f.hint) : null; // nullable fields show it as the placeholder
   return { input, el: h('label', { class: f.wide ? 'wide' : null }, h('span', {}, f.label), input, hint) };
 }

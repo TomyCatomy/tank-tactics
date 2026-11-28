@@ -131,6 +131,7 @@ for example `{"jury": {"enabled": true}}`, and are validated through the same mo
 
 | Key | Default | |
 |---|---|---|
+| `lobby_name` | `null` | the host's name for the game, up to 40 characters; shown in the lobby, on the invite page, in "your games" and above the board |
 | `board.size` | `null` (auto) | auto = `max(board.min_size, ceil(sqrt(players) × board.size_multiplier))` |
 | `board.min_size` / `board.size_multiplier` | `12` / `3` | the multiplier is API-only (not in the lobby form) |
 | `board.wreckage_blocks_tile` | `false` | |

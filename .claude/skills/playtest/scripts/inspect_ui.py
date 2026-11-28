@@ -424,9 +424,32 @@ def g_closed(pg, url, fx, api):
     yield "closed-lobby"
 
 
+def g_named(pg, url, fx, api):
+    """A lobby with the longest name there can be, one unbroken word, on every screen that shows it."""
+    quiet = {"ap": {"rrule": "FREQ=MONTHLY;BYMONTHDAY=1"}}
+    try:
+        seats = api.lobby(["Hosty", "Guesty"], {"lobby_name": "Supercalifragilisticexpialidocious-night", **quiet})
+    except RuntimeError:  # a version from before lobbies could be named: the same screens, to compare with
+        seats = api.lobby(["Hosty", "Guesty"], quiet)
+    pg.goto(f"{url}/#/join/{seats[0]['game_id']}")
+    pg.wait_for_selector("input")
+    settle(pg)
+    yield "named-join"
+    open_seat(pg, url, seats[0])
+    yield "named-lobby"
+    pg.goto(url)
+    pg.wait_for_selector(".home-games")
+    settle(pg)
+    yield "named-home"
+    api.post(seats[0], "start")
+    open_seat(pg, url, seats[0], "svg.board")
+    yield "named-game"
+
+
 GROUPS: dict[str, Callable] = {
     "home": g_home, "home-games": g_home_games, "join": g_join, "lobby": g_lobby, "lobby-guest": g_lobby_guest, "rules": g_rules,
     "game": g_game, "dead": g_dead, "fog": g_fog, "finished": g_finished, "closed": g_closed,
+    "named": g_named,
 }
 
 

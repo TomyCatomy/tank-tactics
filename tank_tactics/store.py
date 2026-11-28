@@ -140,6 +140,7 @@ class Seat:
     status: str
     is_host: bool
     created_at: float
+    lobby_name: str | None
 
 
 class ActionRow(Base):
@@ -326,12 +327,13 @@ class Store:
         with self._lock, self._sessions() as session:
             rows = session.execute(
                 select(PlayerRow.game_id, PlayerRow.id, PlayerRow.name, GameRow.status, PlayerRow.is_host,
-                       GameRow.created_at)
+                       GameRow.created_at, GameRow.config)
                 .join(GameRow, GameRow.id == PlayerRow.game_id)
                 .where(PlayerRow.user_id == user_id)
                 .order_by(GameRow.created_at.desc())
             )
-            return [Seat(*r) for r in rows]
+            # Games saved before lobbies could be named have no "lobby_name" key.
+            return [Seat(*r[:-1], lobby_name=r.config.get("lobby_name")) for r in rows]
 
     def user_seat(self, game_id: str, user_id: str) -> str | None:
         """The player id this user holds in this game, if any."""
