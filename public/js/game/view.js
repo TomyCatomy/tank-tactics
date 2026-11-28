@@ -66,10 +66,14 @@ export function switchSeat(playerId) {
   route();
 }
 
-/** Exactly one "reconnecting…" badge while the socket is down, however many retries fail. */
+/**
+ * Exactly one connection badge, however many retries fail: "reconnecting…" while the socket is
+ * down, "updating…" while a cached view is shown and the live one is slow to arrive.
+ */
 export function renderConnectionBadge() {
   const existing = document.getElementById('conn-badge');
-  const show = !!(G && !G.stopped && G.reconnecting);
-  if (show && !existing) $('#topbar-info').prepend(h('span', { id: 'conn-badge', class: 'badge warn', role: 'status' }, 'reconnecting…'));
-  else if (!show && existing) existing.remove();
+  const text = !G || G.stopped ? null : G.reconnecting ? 'reconnecting…' : G.syncSlow ? 'updating…' : null;
+  if (!text) { existing?.remove(); return; }
+  if (existing) { if (existing.textContent !== text) existing.textContent = text; return; }
+  $('#topbar-info').prepend(h('span', { id: 'conn-badge', class: 'badge warn', role: 'status' }, text));
 }
