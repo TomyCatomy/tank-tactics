@@ -19,8 +19,10 @@ async function onCredential(resp, onSignedIn) {
     res = await api('POST', '/api/auth/google', { credential: resp.credential });
   } catch (e) { toast(e.message, 'error'); return; }
   account.set({ token: res.token, user: res.user });
-  // Every game on this device that isn't on an account yet now belongs to this one.
+  // Every game on this device that isn't on an account yet now belongs to this one, and any other
+  // account's games leave the device.
   await linkSavedSeats().catch(() => { });
+  await forgetOtherAccountsSeats().catch(() => { });
   toast(`Signed in as ${res.user.name}`, 'good');
   await (onSignedIn ? onSignedIn(res.user) : route());
 }
@@ -89,8 +91,37 @@ export async function claimSeat(gid, name) {
  * the account's other devices too. The server skips seats that are already linked, so this is safe to repeat.
  */
 export async function linkSavedSeats() {
-  // An entry saved from a rejoin link has only a token until the game first loads.
-  const tokens = Object.entries(saved.all())
-    .flatMap(([gid, v]) => (v.token && !v.playerId ? [v.token] : saved.seats(gid).map((s) => s.token))).slice(0, 500);
+  const tokens = deviceSeats().map((s) => s.token);
   if (tokens.length) await accountApi('POST', '/api/me/seats/link', { tokens });
+}
+
+/** Every seat saved on this device: [{gid, token}]. An entry saved from a rejoin link has only a token until the game loads. */
+function deviceSeats() {
+  return Object.entries(saved.all())
+    .flatMap(([gid, v]) => (v.token && !v.playerId ? [{ gid, token: v.token }] : saved.seats(gid).map((s) => ({ gid, token: s.token }))))
+    .slice(0, 500);
+}
+
+/**
+ * Whose seat each token opens, from this session's side: "yours", "other" (another account's, or any account's
+ * when signed out), "free" or "unknown". An expired sign-in signs out first and asks again.
+ */
+export async function seatOwners(tokens) {
+  try {
+    return (await accountApi('POST', '/api/seats/owners', { tokens })).owners;
+  } catch (e) {
+    if (e.status !== 401) throw e;
+    return (await api('POST', '/api/seats/owners', { tokens })).owners;
+  }
+}
+
+/**
+ * A game on a Google account only exists on sessions signed in to that account: forget every seat on this
+ * device that belongs to an account other than the one signed in here (to any account, when signed out).
+ */
+export async function forgetOtherAccountsSeats() {
+  const seats = deviceSeats();
+  if (!seats.length) return;
+  const owners = await seatOwners(seats.map((s) => s.token));
+  seats.forEach((s, i) => { if (owners[i] === 'other') saved.dropSeat(s.gid, s.token); });
 }

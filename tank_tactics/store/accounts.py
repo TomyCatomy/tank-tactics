@@ -73,6 +73,16 @@ class AccountStore(StoreBase):
         mine = {r.game_id for r in rows if r.user_id == user_id}
         return [seat for seat in seats if seat in free and seat[0] not in mine]
 
+    def seat_owners(self, seats: list[tuple[str, str]]) -> dict[tuple[str, str], str | None]:
+        """The account (user id, or None) each of these (game id, player id) seats belongs
+        to. Seats that no longer exist are left out."""
+        games, players = {gid for gid, _ in seats}, {pid for _, pid in seats}
+        query = select(PlayerRow.game_id, PlayerRow.id, PlayerRow.user_id).where(
+            PlayerRow.game_id.in_(games), PlayerRow.id.in_(players))
+        rows = self._run("seat_owners", lambda conn: conn.execute(query).all())
+        wanted = set(seats)
+        return {(r.game_id, r.id): r.user_id for r in rows if (r.game_id, r.id) in wanted}
+
     def link_seat(self, game_id: str, player_id: str, user_id: str) -> bool:
         """Link an anonymous seat to this user. False (and no change) if the seat already
         belongs to an account, or the user already holds another seat in this game."""

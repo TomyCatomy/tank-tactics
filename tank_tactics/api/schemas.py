@@ -1,7 +1,7 @@
 """Request and response bodies. Player actions use the game's own ``Action`` union."""
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from pydantic_core import PydanticCustomError
@@ -118,6 +118,11 @@ class GoogleSignInRequest(_Body):
 
 class LinkSeatsRequest(_Body):
     tokens: list[str] = Field(max_length=500)  # seat tokens saved on this device
+
+
+class SeatOwners(BaseModel):
+    # Per token sent, in order: "yours", "other", "free" or "unknown".
+    owners: list[Literal["yours", "other", "free", "unknown"]]
 
 
 class SeatsLinked(BaseModel):

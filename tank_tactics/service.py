@@ -388,6 +388,23 @@ class GameService:
                     linked += self.store.link_seat(game_id, player_id, user_id)
         return linked
 
+    def seat_owners(self, user_id: str | None, tokens: list[str]) -> list[str]:
+        """Whose seat each token opens, from the caller's side: "yours" (linked to this
+        account), "other" (linked to another account, or to any account when signed out),
+        "free" (on no account) or "unknown" (not a live seat). A device keeps only the
+        seats it may show, since an account's games belong on that account's sessions."""
+        with self._global:
+            hits = [self.tokens.get(hash_token(t)) if is_storable_text(t) else None for t in tokens]
+        owners = self.store.seat_owners([h for h in hits if h]) if any(hits) else {}
+
+        def status(hit: tuple[str, str] | None) -> str:
+            if hit not in owners:
+                return "unknown"
+            owner = owners[hit]
+            return "free" if owner is None else "yours" if owner == user_id else "other"
+
+        return [status(hit) for hit in hits]
+
     def claim_seat(self, game_id: str, user_id: str) -> dict[str, str]:
         """A fresh token for the account's seat in this game, so it can be played from
         another device. Earlier tokens for the seat keep working."""

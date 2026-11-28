@@ -46,25 +46,32 @@ def test_sign_in_links_device_games_and_sign_out_wipes_the_device(auth_server, b
     ctx.close()
 
 
-def test_sign_out_warns_about_games_another_account_holds(auth_server, browser):
-    # Bob's seat is linked to Bob's account, but this device also holds its token.
-    bob = create_game(auth_server, players=("Host", "Bob"))[1]
-    bob_account = auth_server.service.sign_in("sub-bob", "Bob")
-    auth_server.service.link_seats(bob_account["user"]["id"], [bob["token"]])
+def link_to(server, player, sub, name) -> None:
+    """Link this player's seat to the Google account `sub`, as signing in on another device would."""
+    user = server.service.sign_in(sub, name)["user"]
+    server.service.link_seats(user["id"], [player["token"]])
+
+
+def test_sign_out_warns_about_games_the_account_cant_hold(auth_server, browser):
+    # Ann's account already has a seat in this game, so a second seat here (debug local seats,
+    # say) can't be linked to it and would be lost.
+    host, seat2 = create_game(auth_server, players=("Ann", "Seat 2"))
+    link_to(auth_server, host, "sub-ann", "Ann")
+    gid = host["game_id"]
 
     ctx = browser.new_context()
     page = ctx.new_page()
     fake_google(page)  # signs in as Ann
-    open_as(page, auth_server, bob)
+    open_as(page, auth_server, seat2)
     sign_in(page, auth_server)
 
     messages = []
     page.once("dialog", lambda d: (messages.append(d.message), d.dismiss()))
     page.click("text=Sign out")
     page.wait_for_timeout(300)
-    assert messages and "saved to your account" in messages[0] and bob["game_id"] in messages[0]
+    assert messages and "saved to your account" in messages[0] and gid in messages[0]
     assert page.locator(".account button:has-text('Sign out')").count() == 1  # cancelled: still signed in, game still here
-    assert bob["game_id"] in visible_text(page, ".home-games")
+    assert gid in visible_text(page, ".home-games")
 
     page.once("dialog", lambda d: d.accept())
     page.click("text=Sign out")

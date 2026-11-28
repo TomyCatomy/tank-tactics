@@ -1,6 +1,6 @@
 // The start page: sign-in, your games, join by code, create a game.
 import { accountApi, authConfig, browserZone, serverDefaults } from '../api.js';
-import { claimSeat, linkSavedSeats, mountGoogleButton, signOut } from '../auth.js';
+import { claimSeat, forgetOtherAccountsSeats, linkSavedSeats, mountGoogleButton, signOut } from '../auth.js';
 import { configForm } from '../config-form.js';
 import { $, h, nameEl } from '../dom.js';
 import { toast } from '../notify.js';
@@ -30,7 +30,11 @@ export async function renderHome() {
     try {
       await linkSavedSeats();
       remote = await accountApi('GET', '/api/me/games');
-    } catch (e) { if (!account.token()) toast(e.message, 'error'); }
+    } catch (e) {
+      if (!account.token()) toast(e.message, 'error');
+    }
+    // The sign-in expired: the account's games leave the device with it.
+    if (!account.token()) await forgetOtherAccountsSeats().catch(() => { });
   }
   const user = signInOn ? account.get()?.user : null;
   const gButton = signInOn && !user ? h('div', { class: 'gsi-button' }) : null;

@@ -6,23 +6,12 @@ import time
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
-from fastapi.testclient import TestClient
 from sqlalchemy import inspect
 
-from tank_tactics.api import create_app
 from tank_tactics.api.google import GoogleIdentity, GoogleTokenVerifier, InvalidGoogleToken
 
 from ..support import FAKE_GOOGLE_CLIENT_ID as CLIENT_ID
-from ..support import fake_google_verifier as fake_verifier
 from ..support import make_service
-
-
-@pytest.fixture
-def acct():
-    """(client, service, clock) with Google sign-in on and a fake token verifier."""
-    svc, clock = make_service(action_rate_per_second=100, google_client_id=CLIENT_ID)
-    with TestClient(create_app(svc, google_verifier=fake_verifier)) as client:
-        yield client, svc, clock
 
 
 def sign_in(client, sub="sub-ann", name="Ann") -> str:
