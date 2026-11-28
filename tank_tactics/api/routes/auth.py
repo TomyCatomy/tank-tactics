@@ -10,10 +10,11 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 
 from ...service import ServiceError
-from ..deps import ServiceDep, SessionTokenDep, UserDep
+from ..deps import OptionalUserDep, ServiceDep, SessionTokenDep, UserDep
 from ..google import InvalidGoogleToken
 from ..schemas import (
-    AuthConfig, Credentials, GoogleSignInRequest, LinkSeatsRequest, Ok, SeatsLinked, SignedIn, UserGame, UserOut,
+    AuthConfig, Credentials, GoogleSignInRequest, LinkSeatsRequest, Ok, SeatOwners, SeatsLinked, SignedIn, UserGame,
+    UserOut,
 )
 
 router = APIRouter(prefix="/api", tags=["accounts"])
@@ -66,6 +67,14 @@ def link_seats(body: LinkSeatsRequest, user: UserDep, service: ServiceDep) -> Se
     """Link seats this device already holds tokens for (joined before signing in) to your
     account, so they show up in ``/api/me/games`` on every device."""
     return SeatsLinked(linked=service.link_seats(user.id, body.tokens))
+
+
+@router.post("/seats/owners")
+def seat_owners(body: LinkSeatsRequest, user: OptionalUserDep, service: ServiceDep) -> SeatOwners:
+    """For each seat token this device holds, whether its seat is linked to your account
+    (send the session token), to another account, or to none. The client forgets seats
+    that belong to an account it isn't signed in to."""
+    return SeatOwners(owners=service.seat_owners(user.id if user else None, body.tokens))
 
 
 @router.post("/me/games/{game_id}/claim")

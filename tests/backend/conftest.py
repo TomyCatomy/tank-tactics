@@ -12,7 +12,15 @@ from tank_tactics import database
 
 from tank_tactics.api import create_app
 
-from ..support import make_service
+from ..support import FAKE_GOOGLE_CLIENT_ID, fake_google_verifier, make_service
+
+
+@pytest.fixture
+def acct():
+    """(client, service, clock) with Google sign-in on and a fake token verifier."""
+    svc, clock = make_service(action_rate_per_second=100, google_client_id=FAKE_GOOGLE_CLIENT_ID)
+    with TestClient(create_app(svc, google_verifier=fake_google_verifier)) as client:
+        yield client, svc, clock
 
 
 @pytest.fixture

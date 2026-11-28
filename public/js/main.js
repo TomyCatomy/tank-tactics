@@ -1,6 +1,7 @@
 // Tank Tactics client entry point. Plain JS modules, no build step.
 // The server is the source of truth: the client only renders the per-viewer state the server
 // sends and posts intents back. Never trust anything here.
+import { forgetOtherAccountsSeats } from './auth.js';
 import { $ } from './dom.js';
 import { chatOnScreen, phoneLobby, renderChat } from './game/chat.js';
 import { G } from './game/session.js';
@@ -41,6 +42,8 @@ const DISCORD_OUTCOMES = {
 const discordOutcome = DISCORD_OUTCOMES[new URLSearchParams(location.search).get('discord')];
 if (location.search) history.replaceState(null, '', location.pathname + location.hash);
 
+// Before showing anything: games on a Google account stay off sessions that aren't signed in to it.
+await forgetOtherAccountsSeats().catch(() => { });
 window.addEventListener('hashchange', route);
 route();
 if (discordOutcome) toast(...discordOutcome);
