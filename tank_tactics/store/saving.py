@@ -17,10 +17,11 @@ def save_statements(
     new_entries: Iterable[LogEntry],
     new_tokens: dict[str, str],
     owners: dict[str, str],
+    replay: bool = False,
 ) -> list[Executable]:
     """``previous`` is the state as the database has it, or None to write everything
-    (a new game). ``insert`` is the dialect's. Every statement but the log's insert
-    can safely run twice."""
+    (a new game). ``insert`` is the dialect's. With ``replay`` the statements may
+    follow an identical save that already committed."""
     values = _game_values(state)
     out: list[Executable] = [
         insert(GameRow).values(id=state.id, created_at=state.created_at, **values)
@@ -29,7 +30,9 @@ def save_statements(
     out += _player_statements(insert, state, previous, new_tokens, owners)
     entries = [_action_values(state.id, e) for e in new_entries]
     if entries:
-        out.append(insert(ActionRow).values(entries))
+        log_insert = insert(ActionRow).values(entries)
+        # Elsewhere a taken log id is an error: the log is never rewritten.
+        out.append(log_insert.on_conflict_do_nothing() if replay else log_insert)
     if previous is None or previous.jury_votes != state.jury_votes:
         out.append(delete(JuryVoteRow).where(JuryVoteRow.game_id == state.id))
         if state.jury_votes:

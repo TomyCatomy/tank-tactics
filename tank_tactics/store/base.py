@@ -4,21 +4,30 @@ another region (Neon) they are what a request mostly waits for.
 Postgres connections are in autocommit mode (``database.py``), so a read or a single
 write is one round trip, with no BEGIN or COMMIT of its own. A write of several
 statements goes as one pipeline, BEGIN to COMMIT, which is one round trip too.
+
+Connections are not checked before use, which would cost a round trip every time.
+Instead, when one turns out to have been dropped (Neon closes them when its compute
+suspends), the pool is emptied and the operation runs once more on a new one. The
+drop can come after the commit and before its reply, so every write must be safe to
+run twice: either it is by nature, or it passes a ``replay`` version that is.
 """
 from __future__ import annotations
 
+import logging
 import threading
-from contextlib import contextmanager
-from typing import Callable, Iterator, Sequence, TypeVar
+from typing import Callable, Sequence, TypeVar
 
 from opentelemetry import trace
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.sql import Executable
 
+from .dropped import ConnectionDropped, is_dropped
 from .schema import Base
 
 T = TypeVar("T")
+Work = Callable[[Connection], T]
+log = logging.getLogger("tank_tactics")
 
 
 class StoreBase:
@@ -43,32 +52,49 @@ class StoreBase:
     def engine(self) -> Engine:
         return self._engine
 
-    @contextmanager
-    def _connect(self, operation: str) -> Iterator[Connection]:
-        """A connection for one store operation, traced as one span from waiting for it
-        to the end of the work. The span holds only the operation's name and, on
-        failure, the error's type: never SQL, values or error messages."""
+    def _run(self, operation: str, work: Work[T], replay: Work[T] | None = None) -> T:
+        """Reads, or a single writing statement (which is atomic by itself). ``replay``
+        runs instead of ``work`` on the second try, if ``work`` can't simply run again.
+
+        The operation is traced as one span, from waiting for a connection to the end of
+        the work. The span holds only the operation's name, whether it was retried and,
+        on failure, the error's type: never SQL, values or error messages."""
         with self.tracer.start_as_current_span(
             f"db {operation}", kind=trace.SpanKind.CLIENT, record_exception=False, set_status_on_exception=False,
             attributes={"db.system": self._engine.dialect.name, "db.operation.name": operation},
         ) as span:
             try:
-                with self._lock, self._engine.connect() as conn:
-                    yield conn
+                try:
+                    return self._once(work, retry_if_dropped=True)
+                except ConnectionDropped:
+                    log.warning("database connection dropped during %s; retrying on a new one", operation)
+                    span.set_attribute("db.retried", True)
+                    self._engine.dispose()  # the other idle connections are most likely gone too
+                    return self._once(replay or work, retry_if_dropped=False)
             except Exception as e:
                 span.set_status(trace.StatusCode.ERROR, type(e).__name__)
                 raise
 
-    def _run(self, operation: str, work: Callable[[Connection], T]) -> T:
-        """Reads, or a single writing statement (which is atomic by itself)."""
-        with self._connect(operation) as conn, conn.begin():  # on Postgres, begin sends nothing
-            return work(conn)
+    def _once(self, work: Work[T], retry_if_dropped: bool) -> T:
+        with self._lock, self._engine.connect() as conn:
+            driver = conn.connection.driver_connection
+            try:
+                with conn.begin():  # on Postgres, this sends nothing
+                    return work(conn)
+            except Exception as e:
+                # Asked while we still hold the connection: the pool closes spare ones
+                # when they are returned.
+                if retry_if_dropped and is_dropped(driver, e):
+                    conn.invalidate()
+                    raise ConnectionDropped from e
+                raise
 
-    def _write(self, operation: str, statements: Sequence[Executable]) -> None:
-        """Run ``statements`` in one transaction. None of their results can be read."""
-        with self._connect(operation) as conn, conn.begin():
+    def _write(self, operation: str, statements: Callable[[bool], Sequence[Executable]]) -> None:
+        """Run ``statements(replay)`` in one transaction. None of their results can be read."""
+
+        def work(conn: Connection, replay: bool) -> None:
             if not self._postgres:
-                for statement in statements:
+                for statement in statements(replay):
                     conn.execute(statement)
                 return
             driver = conn.connection.driver_connection
@@ -77,9 +103,11 @@ class StoreBase:
             # included, the error is raised here and the pool rolls the transaction back.
             with driver.pipeline():
                 conn.exec_driver_sql("BEGIN")
-                for statement in statements:
+                for statement in statements(replay):
                     conn.execute(statement)
                 conn.exec_driver_sql("COMMIT")
+
+        self._run(operation, lambda c: work(c, False), replay=lambda c: work(c, True))
 
     def close(self) -> None:
         self._engine.dispose()

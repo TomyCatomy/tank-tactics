@@ -15,10 +15,12 @@ import secrets
 import threading
 import time
 from collections import OrderedDict, defaultdict
-from typing import Any, Callable
+from contextlib import contextmanager
+from typing import Any, Callable, Iterator
 
 from . import game, recurrence
 from .config import ConfigError, DebugConfig, GameConfig, ServerConfig, is_valid_unicode
+from .resync import Unsure
 from .store import Message, Store, User, hash_token
 
 
@@ -80,6 +82,7 @@ class GameService:
         self._archive: OrderedDict[str, tuple[game.GameState, list[Message]]] = OrderedDict()
         self._locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
         self._global = threading.Lock()
+        self._unsure = Unsure(self._reload)
         self.action_limiter = RateLimiter(self.cfg.action_rate_per_second, self.cfg.action_rate_per_second, clock)
         self.chat_limiter = RateLimiter(self.cfg.chat_rate_per_10s / 10, self.cfg.chat_rate_per_10s, clock)
         self.login_limiter = RateLimiter(self.cfg.login_rate_per_minute / 60, self.cfg.login_rate_per_minute, clock)
@@ -93,9 +96,29 @@ class GameService:
 
     # -- helpers ----------------------------------------------------------------
 
-    def _lock(self, game_id: str) -> threading.Lock:
+    @contextmanager
+    def _locked(self, game_id: str) -> Iterator[None]:
+        """Hold the game's mutex, with its state in step with the database."""
         with self._global:
-            return self._locks[game_id]
+            lock = self._locks[game_id]
+        with lock:
+            self._unsure.settle(game_id)
+            yield
+
+    def _reload(self, game_id: str) -> None:
+        """Replace what is in memory about a game with what the database has."""
+        state = self.store.load_game(game_id)
+        if state is None:
+            return  # its creation failed: there is nothing in memory either
+        messages, tokens = self.store.load_messages(game_id), self.store.token_index(game_id)
+        with self._global:
+            for th in [th for th, (gid, _) in self.tokens.items() if gid == game_id]:
+                del self.tokens[th]
+            self.tokens.update(tokens)
+            self._archive.pop(game_id, None)
+            self.messages[game_id] = messages
+        self._put(state)
+        self.on_change(game_id, [])
 
     def get(self, game_id: str) -> game.GameState | None:
         """The game's current state, live or archived, or None if there is no such game."""
@@ -179,7 +202,7 @@ class GameService:
         failure (including a DB error), ``fn`` runs on a copy that only replaces
         the live state once the database commit succeeded.
         """
-        with self._lock(game_id):
+        with self._locked(game_id):
             live = self._game(game_id)
             work = copy.deepcopy(live)
             try:
@@ -188,7 +211,8 @@ class GameService:
                 raise ServiceError(e.code, e.message) from None
             except ConfigError as e:
                 raise ServiceError("invalid_config", str(e)) from None
-            self.store.save(work, entries, new_tokens, owners, previous=live)
+            with self._unsure.writing(game_id):
+                self.store.save(work, entries, new_tokens, owners, previous=live)
             self._put(work)
         self.on_change(game_id, entries)
         return entries
@@ -340,7 +364,7 @@ class GameService:
             if hit is None:
                 continue
             game_id, player_id = hit
-            with self._lock(game_id):  # so a concurrent removal can't race the link
+            with self._locked(game_id):  # so a concurrent removal can't race the link
                 state = self.get(game_id)
                 if state is not None and game.find_player(state, player_id) is not None:
                     linked += self.store.link_seat(game_id, player_id, user_id)
@@ -354,7 +378,7 @@ class GameService:
             raise ServiceError("not_found", "You have no seat in this game.", 404)
         token = secrets.token_urlsafe(24)
         th = hash_token(token)
-        with self._lock(game_id):
+        with self._locked(game_id):
             # Under the game lock, so a concurrent removal can't leave a dangling token.
             if game.find_player(self._game(game_id), player_id) is None:
                 raise ServiceError("not_found", "You have no seat in this game.", 404)
@@ -371,11 +395,12 @@ class GameService:
             raise ServiceError("rate_limited", "Slow down: too many requests.", 429)
         token = secrets.token_urlsafe(24)
         th = hash_token(token)
-        with self._lock(game_id):
+        with self._locked(game_id):
             # Under the game lock, so a concurrent removal or claim can't slip in between.
             if game.find_player(self._game(game_id), player_id) is None:
                 raise ServiceError("not_found", "You have no seat in this game.", 404)
-            self.store.reset_seat_tokens(game_id, player_id, th)
+            with self._unsure.writing(game_id):
+                self.store.reset_seat_tokens(game_id, player_id, th)
             self._revoke_token(game_id, player_id)
             with self._global:
                 self.tokens[th] = (game_id, player_id)
@@ -434,7 +459,7 @@ class GameService:
             raise ServiceError("bad_request", f"Message is too long (max {self.cfg.max_message_length}).")
         if not self.chat_limiter.allow(player_id):
             raise ServiceError("rate_limited", "Slow down: too many messages.", 429)
-        with self._lock(game_id):
+        with self._locked(game_id):
             s = self._game(game_id)
             sender = game.get_player(s, player_id)
             if to_id is not None:
@@ -446,7 +471,8 @@ class GameService:
                     raise ServiceError("forbidden", "Destroyed tanks can only use the public channel.")
                 if not rcpt.alive:
                     raise ServiceError("forbidden", "That player's tank is destroyed; they can only read public chat.")
-            msg = self.store.add_message(game_id, self.clock(), player_id, to_id, text)
+            with self._unsure.writing(game_id):
+                msg = self.store.add_message(game_id, self.clock(), player_id, to_id, text)
             self._messages(game_id).append(msg)
         self.on_change(game_id, [])
         return msg

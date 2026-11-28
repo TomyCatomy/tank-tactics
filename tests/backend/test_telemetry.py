@@ -149,8 +149,11 @@ def test_each_store_operation_has_a_span_without_error_text(instrumented):
     assert dict(save.attributes) == {"db.system": "sqlite", "db.operation.name": "save"}
 
     spans.clear()
-    with pytest.raises(RuntimeError), svc.store._connect("boom"):
+    def boom(conn):
         raise RuntimeError("values: Secret Name")
+
+    with pytest.raises(RuntimeError):
+        svc.store._run("boom", boom)
     failed = next(s for s in spans.get_finished_spans() if s.name == "db boom")
     assert failed.status.description == "RuntimeError" and not failed.events
     assert "Secret Name" not in failed.to_json()

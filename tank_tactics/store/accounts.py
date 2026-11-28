@@ -1,7 +1,8 @@
 """Accounts: users, their sign-in sessions, and which seats are theirs."""
 from __future__ import annotations
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import and_, delete, or_, select, update
+from sqlalchemy.engine import Connection
 from sqlalchemy.orm import aliased
 
 from .base import StoreBase
@@ -21,11 +22,12 @@ class AccountStore(StoreBase):
         return self._run("upsert_google_user", lambda conn: User(*conn.execute(query).one()))
 
     def add_auth_session(self, token_hash: str, user_id: str, now: float, expires_at: float) -> None:
-        self._write("add_auth_session", [
+        self._write("add_auth_session", lambda replay: [
             # Housekeeping: drop this user's expired sessions.
             delete(AuthSessionRow).where(AuthSessionRow.user_id == user_id, AuthSessionRow.expires_at <= now),
             self._insert(AuthSessionRow).values(
-                token_hash=token_hash, user_id=user_id, created_at=now, expires_at=expires_at),
+                token_hash=token_hash, user_id=user_id, created_at=now, expires_at=expires_at,
+            ).on_conflict_do_nothing(),
         ])
 
     def session_user(self, token_hash: str, now: float) -> User | None:
@@ -65,21 +67,28 @@ class AccountStore(StoreBase):
         belongs to an account, or the user already holds another seat in this game."""
         other = aliased(PlayerRow)
         taken = select(other.id).where(other.game_id == game_id, other.user_id == user_id).exists()
-        query = update(PlayerRow).where(
-            PlayerRow.id == player_id, PlayerRow.game_id == game_id, PlayerRow.user_id.is_(None), ~taken
-        ).values(user_id=user_id)
-        return self._run("link_seat", lambda conn: conn.execute(query).rowcount == 1)
+        free = and_(PlayerRow.user_id.is_(None), ~taken)
+
+        def link(conn: Connection, may_be_ours: bool) -> bool:
+            # On a second try, a seat that is already ours was linked by the first.
+            query = update(PlayerRow).where(
+                PlayerRow.id == player_id, PlayerRow.game_id == game_id,
+                or_(free, PlayerRow.user_id == user_id) if may_be_ours else free,
+            ).values(user_id=user_id)
+            return conn.execute(query).rowcount == 1
+
+        return self._run("link_seat", lambda c: link(c, False), replay=lambda c: link(c, True))
 
     def add_seat_token(self, token_hash: str, game_id: str, player_id: str, now: float) -> None:
         query = self._insert(SeatTokenRow).values(
-            token_hash=token_hash, player_id=player_id, game_id=game_id, created_at=now)
+            token_hash=token_hash, player_id=player_id, game_id=game_id, created_at=now).on_conflict_do_nothing()
         self._run("add_seat_token", lambda conn: conn.execute(query))
 
     def reset_seat_tokens(self, game_id: str, player_id: str, token_hash: str) -> None:
         """Make ``token_hash`` the seat's only token: the original is replaced, extra
         (claimed) tokens are deleted, and the seat is unlinked from its account, since
         whoever linked it may have done so with a leaked token."""
-        self._write("reset_seat_tokens", [
+        self._write("reset_seat_tokens", lambda replay: [
             update(PlayerRow).where(PlayerRow.id == player_id, PlayerRow.game_id == game_id)
             .values(token_hash=token_hash, user_id=None),
             delete(SeatTokenRow).where(SeatTokenRow.player_id == player_id, SeatTokenRow.game_id == game_id),

@@ -51,14 +51,21 @@ def _postgres_engine(url: str, **connect_args: Any) -> Engine:
     # psycopg prepares statements it runs often; behind PgBouncer in transaction mode
     # a prepared statement may land on another server connection, so never prepare.
     connect_args.setdefault("prepare_threshold", None)
+    # TCP keepalives notice a connection that died without a word, instead of a query
+    # waiting on it indefinitely.
+    for name, setting in (("connect_timeout", 15), ("keepalives", 1), ("keepalives_idle", 30),
+                          ("keepalives_interval", 10), ("keepalives_count", 3), ("tcp_user_timeout", 15_000)):
+        connect_args.setdefault(name, setting)
     return create_engine(
         url,
         connect_args=connect_args,
         # No implicit transactions: the store sends BEGIN and COMMIT itself where it needs them.
         isolation_level="AUTOCOMMIT",
         use_native_hstore=False,  # unused, and looking it up costs a round trip per connection
-        pool_pre_ping=True,  # Neon suspends idle computes, which closes pooled connections
-        pool_recycle=300,
+        # No pool_pre_ping: it is a round trip before every operation. Neon drops idle
+        # connections when its compute suspends; the store retries on a new one.
+        pool_recycle=1800,  # a reconnect costs several round trips, so not often
+        pool_use_lifo=True,  # reuse the warmest connection and let spare ones age out
         pool_size=5,
         max_overflow=5,
         hide_parameters=True,
