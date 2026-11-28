@@ -30,7 +30,7 @@ tank_tactics/
     jury.py      the optional jury
     clock.py     AP ticks, jury cycles, time limit, restart catch-up
     view.py      per-viewer fog-of-war redaction
-  store.py     SQLAlchemy persistence (SQLite)
+  store/       SQLAlchemy persistence (SQLite or Postgres)
   service.py   per-game mutex, write-through persistence, rate limits, chat
   api/         FastAPI app (create_app in api/__init__.py)
     routes/      games.py, lobby.py, play.py, chat.py, live.py (WebSocket)
