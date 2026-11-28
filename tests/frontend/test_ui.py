@@ -350,11 +350,11 @@ def test_signed_in_games_follow_you_to_another_device(auth_server, browser):
     st = auth_server.service.view(gid, None)
     assert [p["name"] for p in st["players"]] == ["Ann"]  # reopened the seat, didn't join again
 
-    # Signing out keeps the seat saved on this device.
+    # Signing out forgets the game on this device; the account still has it.
     page.goto(auth_server.url)
     page.click("text=Sign out")
     page.wait_for_selector(".fake-gsi")
-    assert gid in visible_text(page, "#app")
+    assert gid not in visible_text(page, "#app")
     ctx2.close()
 
 
