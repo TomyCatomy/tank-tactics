@@ -10,6 +10,7 @@ Every tunable value lives in this file.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterator
 from typing import Any, Literal, Self
 from urllib.parse import urlparse
 
@@ -27,13 +28,26 @@ class ConfigError(ValueError):
     """Invalid game configuration. The message is safe to show to players."""
 
 
-def is_valid_unicode(text: str) -> bool:
-    """False for strings UTF-8 can't encode: JSON escapes can produce lone surrogates."""
+def is_storable_text(text: str) -> bool:
+    """False for strings the database can't store (NOTES.md 41): lone surrogates, which
+    JSON escapes can produce and UTF-8 can't encode, and NUL, which Postgres text and
+    JSON columns refuse (SQLite would take it, so only Postgres would fail)."""
+    if "\x00" in text:
+        return False
     try:
         text.encode()
     except UnicodeEncodeError:
         return False
     return True
+
+
+def _texts(value: Any, path: str = "") -> Iterator[tuple[str, str]]:
+    """Every string in a dumped config, with its dotted path."""
+    if isinstance(value, str):
+        yield path, value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield from _texts(item, f"{path}.{key}" if path else key)
 
 
 class _Section(BaseModel):
@@ -207,10 +221,9 @@ class GameConfig(_Section):
         except ValidationError as e:
             raise ConfigError(_describe(e)) from None
         # Checked here, not in a field validator, so from_stored can still load old games.
-        texts = {"lobby_name": cfg.lobby_name,
-                 "notifications.discord_webhook_url": cfg.notifications.discord_webhook_url}
-        for field, text in texts.items():
-            if not is_valid_unicode(text or ""):
+        # Every string, so a text field added later is covered too.
+        for field, text in _texts(cfg.model_dump()):
+            if not is_storable_text(text):
                 raise ConfigError(f"{field}: must be valid Unicode text")
         return cfg
 

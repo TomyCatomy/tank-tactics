@@ -292,9 +292,10 @@ def names_are_validated(t: T):
     join = lambda n: t.req("POST", f"/api/games/{host.game_id}/join", json={"name": n})
     t.err(join("SPACED out"), 400, "invalid_name", "duplicate name differing only by case")
     t.good(join("Other"), "unique name")
-    raw = json.dumps({"name": "bad\ud800name"}).encode()  # hostile unicode must never be a 500
-    r = t.req("POST", "/api/games", content=raw, headers={"content-type": "application/json"})
-    t.ok(r.status_code < 500, f"name with a broken unicode character crashed the server: {r.status_code}")
+    for name in ("bad\ud800name", "nul\u0000byte"):  # text the database can't store is a clean 400 (NOTES.md 41)
+        raw = json.dumps({"name": name}).encode()
+        r = t.req("POST", "/api/games", content=raw, headers={"content-type": "application/json"})
+        t.err(r, 400, "bad_request", f"name {name!r}")
 
 
 @scenario("lobby")
@@ -990,10 +991,10 @@ def chat_validation(t: T):
     for text in ("<img src=x onerror=alert(1)>", "🙂 坦克 مرحبا", "line\nbreak", "null"):
         t.good(chat({"text": text}), f"chat {text!r}")
         t.ok(any(m["text"] == text for m in t.view(b)["messages"]), f"{text!r} arrives unchanged")
-    for text in ("nul\u0000byte", "\ud800"):  # hostile unicode must never be a 500
+    for text in ("nul\u0000byte", "\ud800"):  # text the database can't store is a clean 400 (NOTES.md 41)
         body = json.dumps({"text": text}).encode()
         r = t.req("POST", f"/api/games/{a.game_id}/chat", a, content=body, headers={"content-type": "application/json"})
-        t.ok(r.status_code < 500, f"chat with {text!r} crashed the server: {r.status_code}")
+        t.err(r, 400, "bad_request", f"chat with {text!r}")
 
 
 @scenario("chat")

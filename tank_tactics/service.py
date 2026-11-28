@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from typing import Any, Callable, Iterator
 
 from . import game, recurrence
-from .config import ConfigError, DebugConfig, GameConfig, ServerConfig, is_valid_unicode
+from .config import ConfigError, DebugConfig, GameConfig, ServerConfig, is_storable_text
 from .resync import Unsure
 from .sessions import SessionCache
 from .store import Message, Store, User, hash_token
@@ -152,6 +152,8 @@ class GameService:
             if hit is not None:
                 self._archive.move_to_end(game_id)
                 return hit
+        if not is_storable_text(game_id):  # no such game, and Postgres can't be asked
+            return None
         state = self.store.load_game(game_id)
         # A live game missing from ``self.games`` is mid-creation; never cache it here.
         if state is None or state.status in LIVE_STATUSES:
@@ -189,7 +191,7 @@ class GameService:
         """Return the player id for ``token`` (untrusted, any JSON value) in ``game_id``."""
         if not token:
             raise ServiceError("unauthorized", "Missing player token.", 401)
-        if not isinstance(token, str) or not is_valid_unicode(token):
+        if not isinstance(token, str) or not is_storable_text(token):
             raise ServiceError("unauthorized", "Invalid player token for this game.", 401)
         hit = self.tokens.get(hash_token(token))
         if hit is None or hit[0] != game_id:
@@ -333,6 +335,9 @@ class GameService:
     def sign_in(self, google_sub: str, name: str) -> dict[str, Any]:
         """Sign in (creating the account on first use) after the API has verified a
         Google ID token. Returns a new session token, shown to the client once."""
+        if not is_storable_text(google_sub):
+            raise ServiceError("unauthorized", "Google sign-in failed. Try again.", 401)
+        name = "".join(ch for ch in name if is_storable_text(ch))  # Google's name, not the player's typing
         name = " ".join(name.split())[:64] or "Player"
         now = self.clock()
         token = secrets.token_urlsafe(32)
@@ -372,7 +377,7 @@ class GameService:
         seat is yours; seats owned by another account, or a second seat in a game where the
         account already has one, are skipped. Returns how many seats were newly linked."""
         with self._global:
-            hits = [self.tokens.get(hash_token(t)) for t in dict.fromkeys(tokens) if is_valid_unicode(t)]
+            hits = [self.tokens.get(hash_token(t)) for t in dict.fromkeys(tokens) if is_storable_text(t)]
         seats = [hit for hit in hits if hit is not None]
         linked = 0
         # The client sends every token it holds on each visit; one query finds the few to write.
@@ -386,7 +391,7 @@ class GameService:
     def claim_seat(self, game_id: str, user_id: str) -> dict[str, str]:
         """A fresh token for the account's seat in this game, so it can be played from
         another device. Earlier tokens for the seat keep working."""
-        player_id = self.store.user_seat(game_id, user_id)
+        player_id = self.store.user_seat(game_id, user_id) if is_storable_text(game_id) else None
         if player_id is None:
             raise ServiceError("not_found", "You have no seat in this game.", 404)
         token = secrets.token_urlsafe(24)
@@ -468,6 +473,8 @@ class GameService:
     def send_message(self, game_id: str, player_id: str, to_id: Any, text: Any) -> Message:
         if not isinstance(text, str) or not text.strip():
             raise ServiceError("bad_request", "Message is empty.")
+        if not is_storable_text(text):
+            raise ServiceError("bad_request", "Message must be valid Unicode text.")
         text = text.strip()
         if len(text) > self.cfg.max_message_length:
             raise ServiceError("bad_request", f"Message is too long (max {self.cfg.max_message_length}).")

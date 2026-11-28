@@ -4,7 +4,7 @@ from __future__ import annotations
 import random
 from typing import Any
 
-from ..config import GameConfig
+from ..config import GameConfig, is_storable_text
 from .board import distance, get_player
 from .colors import next_free_color
 from .events import log_event
@@ -15,6 +15,8 @@ from .state import EventType, GameError, GameState, LogEntry, Player
 def _normalize_name(raw: Any) -> str:
     if not isinstance(raw, str):
         raise GameError("invalid_name", "Name is required.")
+    if not is_storable_text(raw):
+        raise GameError("invalid_name", "Name must be valid Unicode text.")
     name = " ".join(raw.split())
     if not 1 <= len(name) <= 24:
         raise GameError("invalid_name", "Name must be 1-24 characters.")
