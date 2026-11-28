@@ -123,7 +123,7 @@ def setup(
         instrumentor
         for instrumentor in (
             _optional("system metrics", SystemMetrics, meter_provider),
-            _optional("database telemetry", DatabaseTelemetry, app.state.service.store.engine,
+            _optional("database telemetry", DatabaseTelemetry, app.state.service.store,
                       tracer_provider, meter_provider),
         )
         if instrumentor is not None
