@@ -61,10 +61,6 @@ class GameStore(StoreBase):
         where = true() if statuses is None else GameRow.status.in_(list(statuses))
         return self._run("load_all", lambda conn: load_games(conn, where))
 
-    def has_game(self, game_id: str) -> bool:
-        query = select(GameRow.id).where(GameRow.id == game_id)
-        return self._run("has_game", lambda conn: conn.execute(query).first() is not None)
-
     def token_index(self, game_id: str | None = None) -> dict[str, tuple[str, str]]:
         """token hash -> (game id, player id), for both original and extra seat tokens,
         of every game or just ``game_id``."""

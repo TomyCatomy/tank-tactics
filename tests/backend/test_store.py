@@ -8,9 +8,10 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from tank_tactics import database, game
+from tank_tactics.service import ServiceError
 from tank_tactics.store.dropped import ConnectionDropped
 
-from ..support import make_service, place, setup_game
+from ..support import DAY, make_service, place, setup_game
 
 
 def test_a_failed_save_writes_nothing_and_the_store_keeps_working(db):
@@ -49,6 +50,55 @@ def test_saving_only_the_changes_matches_the_database_to_memory(db):
     svc.vote(gid, c, d)
     svc.vote(gid, c, a)
     assert svc.store.load_game(gid) == svc.games[gid]
+    svc.store.close()
+
+
+# -- queries saved -------------------------------------------------------------------------
+
+
+def _operations(store):
+    """The store operations run from now on, as they happen."""
+    ran, real = [], store._run
+
+    def run(operation, *args, **kwargs):
+        ran.append(operation)
+        return real(operation, *args, **kwargs)
+
+    store._run = run
+    return ran
+
+
+def test_a_signed_in_players_requests_ask_for_no_more_than_they_need(db):
+    svc, clock = make_service(db, session_ttl_days=1)
+    token = svc.sign_in("sub-ann", "Ann")["token"]
+    seats = [svc.create_game("Ann")["token"] for _ in range(3)]
+    uid = svc.session_user(token).id
+    assert svc.link_seats(uid, seats) == 3
+
+    ran = _operations(svc.store)
+    assert svc.session_user(token).id == uid  # remembered
+    assert svc.link_seats(uid, seats + ["not a token"]) == 0  # nothing left to link
+    svc.create_game("Ann", user_id=uid)
+    assert ran == ["unlinked_seats", "save"]
+    svc.store.close()
+
+
+def test_remembered_sessions_end_with_the_session(db):
+    svc, clock = make_service(db, session_ttl_days=1)
+    first = svc.sign_in("sub-ann", "Ann")["token"]
+    assert svc.session_user(first).name == "Ann"
+    second = svc.sign_in("sub-ann", "Anne")["token"]
+    assert svc.session_user(first).name == "Anne"  # a new name shows at once
+
+    svc.sign_out(first)
+    with pytest.raises(ServiceError):
+        svc.session_user(first)
+    assert svc.session_user(second)
+    clock.t += DAY - 1
+    assert svc.session_user(second)
+    clock.t += 1  # expired, however recently it was last checked
+    with pytest.raises(ServiceError):
+        svc.session_user(second)
     svc.store.close()
 
 

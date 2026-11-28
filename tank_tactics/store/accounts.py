@@ -30,15 +30,15 @@ class AccountStore(StoreBase):
             ).on_conflict_do_nothing(),
         ])
 
-    def session_user(self, token_hash: str, now: float) -> User | None:
-        """The user a live (unexpired) session belongs to."""
+    def session_user(self, token_hash: str, now: float) -> tuple[User, float] | None:
+        """The user a live (unexpired) session belongs to, and when it expires."""
         query = (
-            select(UserRow.id, UserRow.name)
+            select(UserRow.id, UserRow.name, AuthSessionRow.expires_at)
             .join(AuthSessionRow, AuthSessionRow.user_id == UserRow.id)
             .where(AuthSessionRow.token_hash == token_hash, AuthSessionRow.expires_at > now)
         )
         row = self._run("session_user", lambda conn: conn.execute(query).one_or_none())
-        return None if row is None else User(row.id, row.name)
+        return None if row is None else (User(row.id, row.name), row.expires_at)
 
     def delete_auth_session(self, token_hash: str) -> None:
         query = delete(AuthSessionRow).where(AuthSessionRow.token_hash == token_hash)
@@ -61,6 +61,17 @@ class AccountStore(StoreBase):
         """The player id this user holds in this game, if any."""
         query = select(PlayerRow.id).where(PlayerRow.game_id == game_id, PlayerRow.user_id == user_id)
         return self._run("user_seat", lambda conn: conn.execute(query).scalars().first())
+
+    def unlinked_seats(self, user_id: str, seats: list[tuple[str, str]]) -> list[tuple[str, str]]:
+        """Of these (game id, player id) seats, those worth linking to this user: no
+        account has them, and the user holds no seat in their game."""
+        games, players = [gid for gid, _ in seats], [pid for _, pid in seats]
+        query = select(PlayerRow.game_id, PlayerRow.id, PlayerRow.user_id).where(
+            PlayerRow.game_id.in_(games), or_(PlayerRow.id.in_(players), PlayerRow.user_id == user_id))
+        rows = self._run("unlinked_seats", lambda conn: conn.execute(query).all())
+        free = {(r.game_id, r.id) for r in rows if r.user_id is None}
+        mine = {r.game_id for r in rows if r.user_id == user_id}
+        return [seat for seat in seats if seat in free and seat[0] not in mine]
 
     def link_seat(self, game_id: str, player_id: str, user_id: str) -> bool:
         """Link an anonymous seat to this user. False (and no change) if the seat already
