@@ -273,3 +273,16 @@ Where the spec left room for interpretation, this is what I chose and why.
     40 characters, and blank means unnamed; names needn't be unique, and games are still
     joined by code. Anyone with the invite link sees it before joining. Living in the
     stored config, it needed no database change.
+
+## Text the database can't store
+
+41. **NUL (U+0000) in client text is rejected with a 400, not stripped**, like lone
+    surrogates already were (`config.is_storable_text`). Postgres text and JSON columns
+    can't hold it (SQLite can, so it only failed in production), and a NUL in a name,
+    chat message or setting is never something a player meant to type, so silently
+    changing their text would be the stranger answer. It covers player names, chat,
+    the schedule preview and every string in the game config (lobby name, webhook URL,
+    rrule, timezone, and any text field added later). Game ids and tokens with a NUL
+    are simply unknown (404 / 401), as no real one contains one. The one exception is
+    the name in a Google ID token, which the player didn't type here: unstorable
+    characters are dropped from it rather than failing the sign-in.

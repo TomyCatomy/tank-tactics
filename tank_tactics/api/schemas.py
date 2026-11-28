@@ -6,17 +6,17 @@ from typing import Annotated, Any
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from pydantic_core import PydanticCustomError
 
-from ..config import is_valid_unicode
+from ..config import is_storable_text
 
 
-def _unicode_text(value: str) -> str:
-    if not is_valid_unicode(value):
+def _storable_text(value: str) -> str:
+    if not is_storable_text(value):
         raise PydanticCustomError("invalid_unicode", "must be valid Unicode text")
     return value
 
 
-# Free text that gets stored and shown to other players.
-UnicodeText = Annotated[str, AfterValidator(_unicode_text)]
+# Free text that gets stored and shown to other players: no lone surrogates or NUL.
+StorableText = Annotated[str, AfterValidator(_storable_text)]
 
 
 class _Body(BaseModel):
@@ -24,13 +24,13 @@ class _Body(BaseModel):
 
 
 class CreateGameRequest(_Body):
-    name: UnicodeText
+    name: StorableText
     # Partial and nested, e.g. {"jury": {"enabled": true}}; validated by GameConfig.
     config: dict[str, Any] | None = None
 
 
 class JoinRequest(_Body):
-    name: UnicodeText
+    name: StorableText
 
 
 class ConfigUpdateRequest(_Body):
@@ -47,8 +47,8 @@ class DiscordConnectStart(BaseModel):
 
 
 class SchedulePreviewRequest(_Body):
-    rrule: UnicodeText
-    timezone: UnicodeText
+    rrule: StorableText
+    timezone: StorableText
 
 
 class SchedulePreview(BaseModel):
@@ -71,7 +71,7 @@ class VoteRequest(_Body):
 
 class ChatRequest(_Body):
     to_id: str | None = None  # None = public channel
-    text: UnicodeText
+    text: StorableText
 
 
 class Credentials(BaseModel):
