@@ -87,6 +87,39 @@ def test_game_metrics(instrumented):
     assert any(name.startswith("http.server") for name in points)
 
 
+def test_host_load_metrics(instrumented):
+    """CPU, memory, disk and network load are reported, every time telemetry is set up
+    (the system metrics instrumentor is a process-wide singleton)."""
+    *_, reader, _ = instrumented
+    points = _metrics(reader)
+    for name in ("system.cpu.utilization", "system.cpu.load_average.1m", "system.memory.usage",
+                 "system.memory.utilization", "system.filesystem.usage", "system.filesystem.utilization",
+                 "system.disk.io", "system.network.io", "process.cpu.utilization", "process.memory.usage"):
+        assert points.get(name), f"{name} was not reported"
+    assert 0 < points["system.filesystem.utilization"][0].value < 1
+    assert {p.attributes["state"] for p in points["system.memory.usage"]} >= {"used", "free"}
+    assert {p.attributes["direction"] for p in points["system.network.io"]} == {"transmit", "receive"}
+    assert points["process.memory.usage"][0].value > 0
+    assert "system.network.connections" not in points  # left out: slow, and many series
+
+
+def test_database_queries_are_traced_without_values(instrumented):
+    client, _, spans, reader, _ = instrumented
+    host = client.post("/api/games", json={"name": "Secret Name"}).json()
+    client.post(f"/api/games/{host['game_id']}/chat", json={"text": "hidden words"},
+                headers={"Authorization": f"Bearer {host['token']}"})
+
+    finished = spans.get_finished_spans()
+    request = next(s for s in finished if s.name == "POST /api/games")
+    queries = [s for s in finished if s.attributes and s.attributes.get("db.system") == "sqlite"]
+    assert any(s.parent and s.context.trace_id == request.context.trace_id for s in queries)
+    statements = " ".join(str(s.attributes.get("db.statement", "")) for s in queries)
+    assert "INSERT INTO" in statements
+    for value in (host["token"], "Secret Name", "hidden words"):
+        assert value not in statements
+    assert "db.client.connections.usage" in _metrics(reader)
+
+
 def test_log_records_are_exported(instrumented):
     *_, logs = instrumented
     logging.getLogger("tank_tactics").warning("scheduler tick failed")
