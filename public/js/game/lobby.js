@@ -20,6 +20,7 @@ function buildLobby() {
     config: h('div'),
     discord: h('div', { class: 'discord-connect stack' }),
     start: h('div', { class: 'lobby-start' }),
+    title: h('h2', { dir: 'auto' }),
     intro: h('p', { class: 'muted' }),
     seats: h('div'),
     chat: chatPanel(),
@@ -27,7 +28,7 @@ function buildLobby() {
   };
   n.lobbyPanels = {
     overview: h('div', { class: 'card stack lobby-panel lobby-overview' },
-      h('h2', {}, 'Lobby'),
+      n.title,
       n.intro,
       copyRow('Invite link', `${location.origin}/#/join/${id}`),
       rejoinBlock(),
@@ -51,6 +52,9 @@ export function renderLobby() {
     buildLobby();
   }
   const need = Math.max(2, G.state.game.config.players.minimum);
+  const { lobby_name: name } = G.state.game.config;
+  G.nodes.title.textContent = name || 'Lobby';
+  G.nodes.title.classList.toggle('lobby-name', !!name); // phones show only a real name, not "Lobby"
   G.nodes.intro.textContent = `Share the invite link. The host starts the game once everyone is in (at least ${need} players).`;
   renderPlayers();
   renderSeatControls(need);

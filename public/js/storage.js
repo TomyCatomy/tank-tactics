@@ -12,7 +12,7 @@ function write(key, value) {
 }
 
 /**
- * Seats saved on this device, by game id: {token, playerId, name, savedAt, seats?}.
+ * Seats saved on this device, by game id: {token, playerId, name, savedAt, seats?, lobbyName?}.
  * With debug "local seats" one browser controls several players of a game: the entry's own
  * token/playerId/name is the active seat, and `seats` holds the others by player id.
  */
@@ -24,6 +24,12 @@ export const saved = {
     const all = this.all();
     delete all[gid];
     write('tt.games', all);
+  },
+
+  /** Remember the game's name, without moving it up the list as set() would. */
+  setLobbyName(gid, lobbyName) {
+    const v = this.get(gid);
+    if (v && (v.lobbyName ?? null) !== lobbyName) write('tt.games', { ...this.all(), [gid]: { ...v, lobbyName } });
   },
 
   /** Every seat in `gid` controlled from here, the active one included: [{playerId, token, name}]. */

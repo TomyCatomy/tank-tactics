@@ -60,8 +60,13 @@ function myGamesCard(remote, user) {
   const local = saved.all();
   const games = Object.entries(local)
     .sort((a, b) => (b[1].savedAt || 0) - (a[1].savedAt || 0))
-    .map(([gid, v]) => ({ gid, name: v.name, status: remote.find((g) => g.game_id === gid)?.status }));
-  for (const g of remote) if (!local[g.game_id]) games.push({ gid: g.game_id, name: g.name, status: g.status, remote: true });
+    .map(([gid, v]) => {
+      const r = remote.find((g) => g.game_id === gid); // the server's lobby name is newer than the saved one
+      return { gid, name: v.name, status: r?.status, lobbyName: r ? r.lobby_name : v.lobbyName };
+    });
+  for (const g of remote) {
+    if (!local[g.game_id]) games.push({ gid: g.game_id, name: g.name, status: g.status, lobbyName: g.lobby_name, remote: true });
+  }
   if (!games.length) return null;
 
   const open = async (g) => {
@@ -75,7 +80,8 @@ function myGamesCard(remote, user) {
     h('summary', {}, h('h2', {}, user ? 'Your games' : 'Your games on this device'),
       h('span', { class: 'muted small' }, `(${games.length})`)),
     h('ul', { class: 'plist' }, games.map((g) => h('li', { class: 'clickable', onclick: () => open(g) },
-      h('span', { class: 'pname' }, g.gid,
+      h('span', { class: 'pname' },
+        g.lobbyName ? [nameEl(g.lobbyName), h('span', { class: 'muted small' }, ` · ${g.gid}`)] : g.gid,
         g.name ? h('span', { class: 'muted' }, ' · ', nameEl(g.name)) : null,
         g.status ? h('span', { class: 'muted small' }, ` · ${g.status}`) : null),
       h('span', { class: 'pstats' }, 'Open ›')))));

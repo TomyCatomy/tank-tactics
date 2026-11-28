@@ -265,3 +265,11 @@ Where the spec left room for interpretation, this is what I chose and why.
     The API docs at `/docs` get a looser policy (Swagger UI loads from jsdelivr with an
     inline script); they carry no tokens. HSTS is sent everywhere and ignored over the
     plain-http localhost.
+
+## Lobby names
+
+40. **A lobby name is an optional game setting** (`lobby_name`), so only the host can set
+    or change it, and only before the game starts. It is trimmed like a player name, up to
+    40 characters, and blank means unnamed; names needn't be unique, and games are still
+    joined by code. Anyone with the invite link sees it before joining. Living in the
+    stored config, it needed no database change.

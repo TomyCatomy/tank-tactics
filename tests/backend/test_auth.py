@@ -141,8 +141,10 @@ def test_seats_are_linked_and_claimable_on_another_device(acct):
     client.post(f"/api/games/{gid}/join", json={"name": "Anon"})  # not signed in: not linked to anyone
 
     games = client.get("/api/me/games", headers=bearer(bob)).json()
-    assert games == [{"game_id": gid, "player_id": joined["player_id"], "name": "Bob", "status": "lobby",
-                      "is_host": False}]
+    assert games == [{"game_id": gid, "lobby_name": None, "player_id": joined["player_id"], "name": "Bob",
+                      "status": "lobby", "is_host": False}]
+    client.post(f"/api/games/{gid}/config", json={"config": {"lobby_name": "Rematch"}}, headers=bearer(host["token"]))
+    assert client.get("/api/me/games", headers=bearer(bob)).json()[0]["lobby_name"] == "Rematch"
     assert client.get("/api/me/games", headers=bearer(ann)).json()[0]["is_host"] is True
 
     # "Another device": a fresh seat token for the same player; the old one still works.

@@ -1,7 +1,7 @@
 // The join page for an invite link: #/join/<game id>.
 import { accountApi, api, authConfig } from '../api.js';
 import { claimSeat, mountGoogleButton } from '../auth.js';
-import { $, h, messageCard } from '../dom.js';
+import { $, h, messageCard, nameEl } from '../dom.js';
 import { toast } from '../notify.js';
 import { route } from '../router.js';
 import { account, saved } from '../storage.js';
@@ -58,8 +58,11 @@ export async function renderJoin(gid) {
     }
   };
   app.replaceChildren(h('form', { class: 'card stack', style: { maxWidth: '480px', margin: '0 auto' }, onsubmit },
-    h('h2', {}, `Join ${info.host}’s game`),
-    h('p', { class: 'muted' }, `${info.player_count} / ${info.max_players} players so far.`),
+    info.lobby_name
+      ? h('h2', { class: 'lobby-name' }, 'Join ', nameEl(info.lobby_name))
+      : h('h2', {}, 'Join ', nameEl(info.host), '’s game'),
+    h('p', { class: 'muted' }, info.lobby_name ? ['Hosted by ', nameEl(info.host), '. '] : null,
+      `${info.player_count} / ${info.max_players} players so far.`),
     friendlyWarning(),
     nameIn, err, h('button', { class: 'primary', type: 'submit' }, 'Join game'),
     gButton ? h('div', { class: 'account-signin join-google' },
