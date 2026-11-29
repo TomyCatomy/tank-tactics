@@ -217,24 +217,26 @@ Where the spec left room for interpretation, this is what I chose and why.
 - Email or push notifications. The client shows in-app toasts for all five events in
   4.5 and uses browser notifications when permitted (some mobile browsers need a service
   worker for these). Discord covers public events.
-- Required accounts. Identity is still a per-player token, delivered through the join
-  flow and a personal rejoin link. Google sign-in is an optional layer on top (below).
+- Required sign-in. A device that isn't signed in plays with its own anonymous device
+  account (42); Google sign-in is optional (below).
 
 ## Accounts (optional Google sign-in)
 
 19. **Accounts sit above seats, not in place of them.** Each seat keeps its own bearer
-    token, so the game API, the WebSocket protocol, the bots and anonymous play are
-    unchanged. A session token (from `/api/auth/google`) only lists the account's seats,
-    links new seats, and issues extra seat tokens (`/claim`) for another device.
+    token. A session token (from `/api/auth/google`) lists the account's seats, links new
+    seats, and issues extra seat tokens (`/claim`) for another device. Since 42 a seat token
+    also needs a session of the seat's account.
 20. **Claiming adds a token; it doesn't rotate.** The original token and rejoin links
     keep working, and extra tokens are stored in `seat_tokens`, deleted with the player.
-21. **One seat per account per game**, enforced by a unique index on `(game_id, user_id)`.
-    Joins sent without a session (e.g. debug local seats) are unaffected.
+21. **One seat per Google account per game.** First a unique index on `(game_id, user_id)`;
+    since 42 the service enforces it (in memory, under the game's lock), as a device account
+    may hold several seats in a game (debug local seats) and the index is dropped.
 22. **No email is stored**, only Google's `sub` and the profile name, which pre-fills
     the name box. Player names in games are still chosen per game, and the account never
     appears in game views.
-23. **Expired session on create/join is a 401**, not a silent anonymous join, so a player
-    never ends up with an unlinked seat they think is linked.
+23. **Expired session on create/join** was a 401, so a player never ended up with an
+    unlinked seat they thought was linked. Since 42 an expired session is just ignored: the
+    seat goes to the device account, which every client sends too, so it is never unowned.
 24. **`Referrer-Policy` is `strict-origin-when-cross-origin`** (was `no-referrer`), because
     Google's sign-in button needs the page origin. Only the origin is sent cross-origin,
     and rejoin tokens are in the URL fragment, which is never sent.
@@ -242,15 +244,13 @@ Where the spec left room for interpretation, this is what I chose and why.
     `players.user_id` to databases from before accounts ran on every boot until the
     move to Postgres; it was then removed as no longer needed (the deployed database was
     upgraded by it long before), so there are no schema upgrades. The one-seat-per-account
-    unique index (`players_game_user`) is declared on the model instead.
+    unique index (`players_game_user`) was declared on the model instead. Device accounts
+    (42) brought upgrades back, in `store/migrate.py`: each step checks before it changes
+    anything, so it is safe on every boot.
 26. **Resetting a rejoin link rotates every token for the seat.** `reset-link` replaces the
     original token, deletes claimed ones and closes the seat's sockets, so a leaked link,
-    or a device the player no longer has, loses access. It also unlinks the seat from its
-    account, because a link made with a leaked token (a signed-in stranger who opened it)
-    would otherwise let that account claim a fresh token. The client relinks the new token
-    when it is signed in, so a player resetting their own linked seat keeps the link.
-    Anyone holding a valid token can reset, as anyone holding one can already play the
-    tank: whoever resets first keeps the seat.
+    or a device the player no longer has, loses access. It used to unlink the seat from its
+    account too; since 42 only the seat's owner can reset, so the seat stays on its account.
 38. **Joining from an invite link with Google skips the name box.** Signed out, the join
     page offers Google's button as an alternative to typing a name. Signing in there joins
     at once under the Google profile name (cut to the 24-character limit), or reopens the
@@ -286,3 +286,32 @@ Where the spec left room for interpretation, this is what I chose and why.
     are simply unknown (404 / 401), as no real one contains one. The one exception is
     the name in a Google ID token, which the player didn't type here: unstorable
     characters are dropped from it rather than failing the sign-in.
+
+## Device accounts and seat ownership
+
+42. **Every seat belongs to one account, and a seat token only works with its session.**
+    A device that isn't signed in gets an anonymous *device account* (a `users` row with no
+    Google subject; `POST /api/auth/device`), whose session token it keeps in localStorage
+    (`tt.device`). Seat requests send the seat token as `Authorization: Bearer` and the
+    device's sessions (its own and, signed in, the Google one) as `X-Session`, or as
+    `sessions` in the WebSocket's `auth` message. A seat on another device's account is a
+    403 `account_required`; one on a Google account not signed in here is
+    `google_account_required`. Owners are kept in memory (`accounts/index.py`), so the check
+    costs no query. A caller that sends no session (a bot, the API docs) gets a new device
+    account on create/join, returned as `session`.
+43. **Opening a rejoin link moves the tank to this device's account** (`POST .../take`, the
+    owner's decision): the device that had it loses it, its sockets are closed with
+    `seat_moved`, and its client forgets the seat. The token isn't changed, so a saved link
+    keeps working to move the tank back; reset the link to stop a leaked one. A tank on a
+    Google account never moves by link (the device must sign in to that account), and
+    there is no unlinking: once on a Google account, a tank stays there.
+44. **Signing in moves the device account's seats to the Google account**, except a second
+    seat in a game where the Google account already has one (or the later seats of a debug
+    local-seats game). Those stay on the device account, and signing out, which wipes the
+    device and ends both sessions, warns that they will be lost. The device then starts a
+    new device account.
+45. **Seats from before device accounts have no owner until used**: the first account
+    (device or Google) to present the token claims it, on any seat request or `/me/seats/link`.
+    From then on it is enforced like any other.
+46. **Signing in or out in one tab reloads the browser's other tabs** (a `storage` event on
+    the sessions), since what they show belongs to the old sessions.

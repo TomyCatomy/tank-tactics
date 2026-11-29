@@ -9,7 +9,7 @@ from fastapi.responses import RedirectResponse
 
 from ... import game
 from ...game.guards import require_host, require_lobby
-from ...service import ServiceError
+from ...errors import ServiceError
 from ..deps import PlayerDep, ServiceDep
 from ..discord_oauth import CALLBACK_PATH, STATE_TTL, DiscordConnect, DiscordError
 from ..schemas import DiscordConnectRequest, DiscordConnectStart

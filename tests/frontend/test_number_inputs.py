@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import httpx
 
+from ..support import seat_auth
 from .test_ui import create_game, open_as, open_create_form
 
 DAY = 86_400
@@ -69,7 +70,7 @@ def test_board_multiplier_is_not_a_lobby_setting(server, page):
 def test_gift_amounts_cannot_be_negative(server, page):
     host, bob = create_game(server, config={"start": {"ap": 2}})
     with httpx.Client(base_url=server.url) as c:
-        r = c.post(f"/api/games/{host['game_id']}/start", headers={"Authorization": f"Bearer {host['token']}"})
+        r = c.post(f"/api/games/{host['game_id']}/start", headers=seat_auth(host))
         assert r.status_code == 200, r.text
     open_as(page, server, host)
     page.get_by_text("Players", exact=True).click()

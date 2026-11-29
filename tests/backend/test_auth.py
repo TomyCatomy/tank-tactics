@@ -6,12 +6,10 @@ import time
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
-from sqlalchemy import inspect
-
 from tank_tactics.api.google import GoogleIdentity, GoogleTokenVerifier, InvalidGoogleToken
 
 from ..support import FAKE_GOOGLE_CLIENT_ID as CLIENT_ID
-from ..support import make_service
+from ..support import make_service, seat_auth, unclaim
 
 
 def sign_in(client, sub="sub-ann", name="Ann") -> str:
@@ -111,43 +109,48 @@ def test_me_needs_a_live_session(acct):
     assert client.get("/api/me", headers=bearer(token)).status_code == 401
 
 
-def test_logout_ends_the_session_but_not_seat_tokens(acct):
+def test_logout_ends_the_session_and_with_it_the_seats(acct):
+    """The account's seats open again on signing back in."""
     client, _, _ = acct
     token = sign_in(client)
-    host = client.post("/api/games", json={"name": "Ann"}, headers=bearer(token)).json()
+    host = client.post("/api/games", json={"name": "Ann"}, headers={"X-Session": token}).json()
     assert client.post("/api/auth/logout", headers=bearer(token)).status_code == 200
     assert client.get("/api/me", headers=bearer(token)).status_code == 401
-    assert client.get(f"/api/games/{host['game_id']}/state", headers=bearer(host["token"])).status_code == 200
+    r = client.get(f"/api/games/{host['game_id']}/state", headers=seat_auth(host, token))
+    assert r.status_code == 403 and r.json()["error"]["code"] == "google_account_required"
+    again = sign_in(client)
+    assert client.get(f"/api/games/{host['game_id']}/state", headers=seat_auth(host, again)).status_code == 200
 
 
 def test_seats_are_linked_and_claimable_on_another_device(acct):
     client, _, _ = acct
     ann = sign_in(client, "sub-ann", "Ann")
     bob = sign_in(client, "sub-bob", "Bob")
-    host = client.post("/api/games", json={"name": "Ann"}, headers=bearer(ann)).json()
+    host = client.post("/api/games", json={"name": "Ann"}, headers={"X-Session": ann}).json()
     gid = host["game_id"]
-    joined = client.post(f"/api/games/{gid}/join", json={"name": "Bob"}, headers=bearer(bob)).json()
-    client.post(f"/api/games/{gid}/join", json={"name": "Anon"})  # not signed in: not linked to anyone
+    joined = client.post(f"/api/games/{gid}/join", json={"name": "Bob"}, headers={"X-Session": bob}).json()
+    client.post(f"/api/games/{gid}/join", json={"name": "Anon"})  # not signed in: on a device account
 
     games = client.get("/api/me/games", headers=bearer(bob)).json()
     assert games == [{"game_id": gid, "lobby_name": None, "player_id": joined["player_id"], "name": "Bob",
                       "status": "lobby", "is_host": False}]
-    client.post(f"/api/games/{gid}/config", json={"config": {"lobby_name": "Rematch"}}, headers=bearer(host["token"]))
+    client.post(f"/api/games/{gid}/config", json={"config": {"lobby_name": "Rematch"}}, headers=seat_auth(host, ann))
     assert client.get("/api/me/games", headers=bearer(bob)).json()[0]["lobby_name"] == "Rematch"
     assert client.get("/api/me/games", headers=bearer(ann)).json()[0]["is_host"] is True
 
     # "Another device": a fresh seat token for the same player; the old one still works.
     claimed = client.post(f"/api/me/games/{gid}/claim", headers=bearer(bob)).json()
     assert claimed["player_id"] == joined["player_id"] and claimed["token"] != joined["token"]
-    for t in (claimed["token"], joined["token"]):
-        state = client.get(f"/api/games/{gid}/state", headers=bearer(t)).json()
+    for seat in (claimed, joined):
+        state = client.get(f"/api/games/{gid}/state", headers=seat_auth(seat, bob)).json()
         assert state["viewer_id"] == joined["player_id"]
 
 
-def test_seats_joined_before_signing_in_can_be_linked(acct):
-    client, _, _ = acct
-    host = client.post("/api/games", json={"name": "Ann"}).json()  # anonymous
+def test_seats_from_before_device_accounts_can_be_linked(acct):
+    client, svc, _ = acct
+    host = client.post("/api/games", json={"name": "Ann"}).json()
     gid = host["game_id"]
+    unclaim(svc, gid, host["player_id"])
     ann = sign_in(client)
     assert client.get("/api/me/games", headers=bearer(ann)).json() == []
     r = client.post("/api/me/seats/link", json={"tokens": [host["token"], "not-a-token"]}, headers=bearer(ann))
@@ -161,18 +164,19 @@ def test_seats_joined_before_signing_in_can_be_linked(acct):
 
 
 def test_linking_never_takes_another_accounts_seat_or_a_second_seat(acct):
-    client, _, _ = acct
+    client, svc, _ = acct
     ann, bob = sign_in(client, "sub-ann", "Ann"), sign_in(client, "sub-bob", "Bob")
-    host = client.post("/api/games", json={"name": "Ann"}, headers=bearer(ann)).json()
+    host = client.post("/api/games", json={"name": "Ann"}, headers={"X-Session": ann}).json()
     gid = host["game_id"]
-    seat2 = client.post(f"/api/games/{gid}/join", json={"name": "Seat 2"}).json()  # anonymous, e.g. debug local seats
+    seat2 = client.post(f"/api/games/{gid}/join", json={"name": "Seat 2"}).json()  # e.g. debug local seats
+    unclaim(svc, gid, seat2["player_id"])
     # Bob holding Ann's token doesn't make it his; Ann already has a seat here, so seat 2 stays unlinked.
     assert client.post("/api/me/seats/link", json={"tokens": [host["token"]]}, headers=bearer(bob)).json() == {"linked": 0}
     assert client.post("/api/me/seats/link", json={"tokens": [seat2["token"]]}, headers=bearer(ann)).json() == {"linked": 0}
     assert client.get("/api/me/games", headers=bearer(bob)).json() == []
     # A seat that left the lobby can't be linked.
     left = client.post(f"/api/games/{gid}/join", json={"name": "Gone"}).json()
-    client.post(f"/api/games/{gid}/leave", headers=bearer(left["token"]))
+    assert client.post(f"/api/games/{gid}/leave", headers=seat_auth(left)).status_code == 200
     assert client.post("/api/me/seats/link", json={"tokens": [left["token"]]}, headers=bearer(bob)).json() == {"linked": 0}
 
 
@@ -180,7 +184,7 @@ def test_claim_needs_a_seat_in_that_game(acct):
     client, _, _ = acct
     ann = sign_in(client, "sub-ann", "Ann")
     bob = sign_in(client, "sub-bob", "Bob")
-    gid = client.post("/api/games", json={"name": "Ann"}, headers=bearer(ann)).json()["game_id"]
+    gid = client.post("/api/games", json={"name": "Ann"}, headers={"X-Session": ann}).json()["game_id"]
     r = client.post(f"/api/me/games/{gid}/claim", headers=bearer(bob))
     assert r.status_code == 404
     assert client.post(f"/api/me/games/{gid}/claim").status_code == 401
@@ -189,32 +193,37 @@ def test_claim_needs_a_seat_in_that_game(acct):
 def test_one_seat_per_account_per_game(acct):
     client, _, _ = acct
     ann = sign_in(client)
-    gid = client.post("/api/games", json={"name": "Ann"}, headers=bearer(ann)).json()["game_id"]
-    r = client.post(f"/api/games/{gid}/join", json={"name": "Ann again"}, headers=bearer(ann))
+    gid = client.post("/api/games", json={"name": "Ann"}, headers={"X-Session": ann}).json()["game_id"]
+    r = client.post(f"/api/games/{gid}/join", json={"name": "Ann again"}, headers={"X-Session": ann})
     assert r.status_code == 409 and r.json()["error"]["code"] == "already_joined"
-    # Joining without the session (e.g. debug local seats) is still allowed.
-    assert client.post(f"/api/games/{gid}/join", json={"name": "Seat 2"}).status_code == 201
+    # With the device's session too (debug local seats), the second seat goes to the device account.
+    device = client.post("/api/auth/device").json()["token"]
+    seat2 = client.post(f"/api/games/{gid}/join", json={"name": "Seat 2"}, headers={"X-Session": f"{ann}, {device}"})
+    assert seat2.status_code == 201
+    assert client.get(f"/api/games/{gid}/state", headers=seat_auth(seat2.json(), device)).status_code == 200
+    assert client.get(f"/api/games/{gid}/state", headers=seat_auth(seat2.json(), ann)).status_code == 403
 
 
-def test_create_with_an_expired_session_is_refused(acct):
-    """Rather than silently creating an unlinked seat."""
+def test_create_with_an_expired_session_makes_a_device_account(acct):
+    """The seat is never left without an owner."""
     client, _, clock = acct
     token = sign_in(client)
     clock.t += 31 * 86_400
-    r = client.post("/api/games", json={"name": "Ann"}, headers=bearer(token))
-    assert r.status_code == 401
+    r = client.post("/api/games", json={"name": "Ann"}, headers={"X-Session": token})
+    assert r.status_code == 201 and r.json()["session"]
+    assert client.get(f"/api/games/{r.json()['game_id']}/state", headers=seat_auth(r.json())).status_code == 200
 
 
 def test_claimed_tokens_die_with_the_seat(acct):
     client, svc, _ = acct
     ann = sign_in(client, "sub-ann", "Ann")
     bob = sign_in(client, "sub-bob", "Bob")
-    host = client.post("/api/games", json={"name": "Ann"}, headers=bearer(ann)).json()
+    host = client.post("/api/games", json={"name": "Ann"}, headers={"X-Session": ann}).json()
     gid = host["game_id"]
-    client.post(f"/api/games/{gid}/join", json={"name": "Bob"}, headers=bearer(bob))
+    client.post(f"/api/games/{gid}/join", json={"name": "Bob"}, headers={"X-Session": bob})
     claimed = client.post(f"/api/me/games/{gid}/claim", headers=bearer(bob)).json()
-    client.post(f"/api/games/{gid}/leave", headers=bearer(claimed["token"]))
-    assert client.get(f"/api/games/{gid}/state", headers=bearer(claimed["token"])).status_code == 401
+    assert client.post(f"/api/games/{gid}/leave", headers=seat_auth(claimed, bob)).status_code == 200
+    assert client.get(f"/api/games/{gid}/state", headers=seat_auth(claimed, bob)).status_code == 401
     assert client.get("/api/me/games", headers=bearer(bob)).json() == []
     # And on disk: the extra token rows went with the player row.
     assert all(g != gid or p != claimed["player_id"] for g, p in svc.store.token_index().values())
@@ -223,8 +232,8 @@ def test_claimed_tokens_die_with_the_seat(acct):
 def test_accounts_never_leak_into_game_views(acct):
     client, _, _ = acct
     ann = sign_in(client, "sub-ann", "Ann Secret-Surname")
-    host = client.post("/api/games", json={"name": "Ann"}, headers=bearer(ann)).json()
-    text = client.get(f"/api/games/{host['game_id']}/state", headers=bearer(host["token"])).text
+    host = client.post("/api/games", json={"name": "Ann"}, headers={"X-Session": ann}).json()
+    text = client.get(f"/api/games/{host['game_id']}/state", headers=seat_auth(host, ann)).text
     assert "user_id" not in text and "sub-ann" not in text and "Secret-Surname" not in text
 
 
@@ -240,17 +249,10 @@ def test_accounts_and_claimed_tokens_survive_a_restart(db):
     svc, clock = make_service(db)
     session = svc.sign_in("sub-ann", "Ann")
     uid = session["user"]["id"]
-    host = svc.create_game("Ann", user_id=uid)
+    host = svc.create_game("Ann", sessions=[session["token"]])
     claimed = svc.claim_seat(host["game_id"], uid)
 
     svc2, _ = make_service(db, clock=clock)
     assert svc2.session_user(session["token"]).id == uid
-    assert svc2.authenticate(host["game_id"], claimed["token"]) == host["player_id"]
+    assert svc2.authenticate(host["game_id"], claimed["token"], [session["token"]]) == host["player_id"]
     assert [g["game_id"] for g in svc2.user_games(uid)] == [host["game_id"]]
-
-
-def test_database_enforces_one_seat_per_account_per_game(db):
-    svc, _ = make_service(db)
-    indexes = inspect(svc.store._engine).get_indexes("players")
-    assert {"name": "players_game_user", "column_names": ["game_id", "user_id"], "unique": True}.items() <= next(
-        i for i in indexes if i["name"] == "players_game_user").items()

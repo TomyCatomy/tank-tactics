@@ -5,7 +5,11 @@ Only live games (lobby/active) are held in memory for good. Finished and closed
 games are dropped once they end and read back from the database on demand, with a
 small LRU cache, so memory does not grow with the number of games ever played.
 
+Accounts and seat ownership live in ``accounts/``, mixed in here.
+
 Transport-agnostic: the HTTP/WebSocket server (server.py) and the tests both use it.
+Longer than 150 lines because it is the one place that commits game changes, and its
+locking and caching only make sense read together.
 """
 from __future__ import annotations
 
@@ -16,21 +20,17 @@ import threading
 import time
 from collections import OrderedDict, defaultdict
 from contextlib import contextmanager
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterator, Sequence
 
 from . import game, recurrence
+from .accounts import AccountsMixin, SeatIndex
 from .config import ConfigError, DebugConfig, GameConfig, ServerConfig, is_storable_text
+from .errors import ServiceError
 from .resync import Unsure
 from .sessions import SessionCache
-from .store import Message, Store, User, hash_token
+from .store import Message, Owner, Store, User, hash_token
 
-
-class ServiceError(Exception):
-    def __init__(self, code: str, message: str, status: int = 400):
-        super().__init__(message)
-        self.code = code
-        self.message = message
-        self.status = status
+__all__ = ["GameService", "RateLimiter", "ServiceError"]
 
 
 class RateLimiter:
@@ -62,7 +62,7 @@ def _new_id(n: int = 6) -> str:
 
 
 
-class GameService:
+class GameService(AccountsMixin):
     def __init__(
         self,
         store: Store,
@@ -77,6 +77,7 @@ class GameService:
         # Live games only; see ``get`` for finished/closed ones.
         self.games: dict[str, game.GameState] = {s.id: s for s in store.load_all(LIVE_STATUSES)}
         self.tokens: dict[str, tuple[str, str]] = store.token_index()
+        self.seat_index = SeatIndex(store.owner_index())
         chat = store.load_messages_of(LIVE_STATUSES)
         self.messages: dict[str, list[Message]] = {gid: chat.get(gid, []) for gid in self.games}
         # Every game id in use (each game has its host's token), so a new one needs no query.
@@ -90,6 +91,8 @@ class GameService:
         self.action_limiter = RateLimiter(self.cfg.action_rate_per_second, self.cfg.action_rate_per_second, clock)
         self.chat_limiter = RateLimiter(self.cfg.chat_rate_per_10s / 10, self.cfg.chat_rate_per_10s, clock)
         self.login_limiter = RateLimiter(self.cfg.login_rate_per_minute / 60, self.cfg.login_rate_per_minute, clock)
+        # New device accounts, per client IP: every new visitor makes one.
+        self.device_limiter = RateLimiter(1, 60, clock)
         # Schedule previews are typed live (debounced) in the lobby form; per client IP.
         self.preview_limiter = RateLimiter(5, 30, clock)
         # Called with (game_id, new_entries) after every committed change. The API's Hub hooks this.
@@ -97,6 +100,9 @@ class GameService:
         # Called with (game_id, player_id) when a seat's old tokens stop working, so the Hub
         # can drop the sockets that were opened with them.
         self.on_revoke: Callable[[str, str], None] = lambda gid, pid: None
+        # Called with (game_id, player_id, account ids) when a seat moves to another account,
+        # so the Hub can drop the sockets of sessions holding none of those accounts.
+        self.on_owner_change: Callable[[str, str, frozenset[str]], None] = lambda gid, pid, keep: None
 
     # -- helpers ----------------------------------------------------------------
 
@@ -115,6 +121,7 @@ class GameService:
         if state is None:
             return  # its creation failed: there is nothing in memory either
         messages, tokens = self.store.load_messages(game_id), self.store.token_index(game_id)
+        self.seat_index.replace_game(game_id, self.store.owner_index(game_id))
         with self._global:
             for th in [th for th, (gid, _) in self.tokens.items() if gid == game_id]:
                 del self.tokens[th]
@@ -187,23 +194,12 @@ class GameService:
             self._archive[state.id] = (state, chat)
             self._remember(state.id)
 
-    def authenticate(self, game_id: str, token: Any) -> str:
-        """Return the player id for ``token`` (untrusted, any JSON value) in ``game_id``."""
-        if not token:
-            raise ServiceError("unauthorized", "Missing player token.", 401)
-        if not isinstance(token, str) or not is_storable_text(token):
-            raise ServiceError("unauthorized", "Invalid player token for this game.", 401)
-        hit = self.tokens.get(hash_token(token))
-        if hit is None or hit[0] != game_id:
-            raise ServiceError("unauthorized", "Invalid player token for this game.", 401)
-        return hit[1]
-
     def _mutate(
         self,
         game_id: str,
         fn: Callable[[game.GameState], list[game.LogEntry]],
         new_tokens: dict[str, str] | None = None,
-        owners: dict[str, str] | None = None,
+        owners: dict[str, str] | Callable[[], dict[str, str]] | None = None,
     ) -> list[game.LogEntry]:
         """Run ``fn`` on the game under its mutex and persist the result atomically.
 
@@ -221,7 +217,7 @@ class GameService:
             except ConfigError as e:
                 raise ServiceError("invalid_config", str(e)) from None
             with self._unsure.writing(game_id):
-                self.store.save(work, entries, new_tokens, owners, previous=live)
+                self.store.save(work, entries, new_tokens, owners() if callable(owners) else owners, previous=live)
             self._put(work)
         self.on_change(game_id, entries)
         return entries
@@ -234,8 +230,18 @@ class GameService:
         if not self.cfg.allow_debug and after != before and after != DebugConfig():
             raise ConfigError("Debug options are disabled on this server.")
 
-    def create_game(self, host_name: Any, config: Any = None, user_id: str | None = None) -> dict[str, str]:
-        """``user_id``: the signed-in account to link the host's seat to, if any."""
+    def _seat_owner(self, users: list[User]) -> tuple[list[User], str | None]:
+        """The accounts a new seat may go to; without any, a new device account (and its
+        session token, for the caller)."""
+        if users:
+            return users, None
+        user, session = self._new_device()
+        return [user], session
+
+    def create_game(self, host_name: Any, config: Any = None, sessions: Sequence[Any] = ()) -> dict[str, Any]:
+        """The host's seat goes to the caller's account (``sessions``: their session
+        tokens), the Google one if signed in. With none, a new device account gets it, and
+        its session token is returned as ``session``."""
         try:
             cfg = GameConfig.parse(config)
             self._check_debug(DebugConfig(), cfg.debug)
@@ -252,25 +258,35 @@ class GameService:
         except game.GameError as e:
             raise ServiceError(e.code, e.message) from None
         th = hash_token(token)
-        self.store.save(state, state.log, {player_id: th}, {player_id: user_id} if user_id else None)
+        users, session = self._seat_owner(self.session_users(sessions))
+        owner = self._owner_for(game_id, users)
+        self.store.save(state, state.log, {player_id: th}, {player_id: owner.user_id})
         with self._global:
             self.games[game_id] = state
             self.messages[game_id] = []
             self.tokens[th] = (game_id, player_id)
-        return {"game_id": game_id, "player_id": player_id, "token": token}
+        self.seat_index.set(game_id, player_id, owner)
+        return {"game_id": game_id, "player_id": player_id, "token": token, "session": session}
 
-    def join_game(self, game_id: str, name: Any, user_id: str | None = None) -> dict[str, str]:
-        """``user_id``: the signed-in account to link the seat to. An account holds at
-        most one seat per game (the database enforces it too)."""
-        if user_id is not None and self.store.user_seat(game_id, user_id) is not None:
-            raise ServiceError("already_joined", "You are already in this game.", 409)
+    def join_game(self, game_id: str, name: Any, sessions: Sequence[Any] = ()) -> dict[str, Any]:
+        """The seat goes to the caller's account, as in ``create_game``. A Google account
+        holds at most one seat per game: a second goes to the device's account if the
+        caller sent its session too (debug local seats), else it is a 409."""
+        self._game(game_id)  # a 404 before making a device account for nothing
         player_id, token = secrets.token_hex(8), secrets.token_urlsafe(24)
         th = hash_token(token)
-        self._mutate(game_id, lambda s: game.add_player(s, player_id, name, self.clock()), {player_id: th},
-                     {player_id: user_id} if user_id else None)
+        users, session = self._seat_owner(self.session_users(sessions))
+        owner: list[Owner] = []
+
+        def add(s: game.GameState) -> list[game.LogEntry]:
+            owner[:] = [self._owner_for(game_id, users)]  # under the game's lock
+            return game.add_player(s, player_id, name, self.clock())
+
+        self._mutate(game_id, add, {player_id: th}, lambda: {player_id: owner[0].user_id})
         with self._global:
             self.tokens[th] = (game_id, player_id)
-        return {"game_id": game_id, "player_id": player_id, "token": token}
+        self.seat_index.set(game_id, player_id, owner[0])
+        return {"game_id": game_id, "player_id": player_id, "token": token, "session": session}
 
     def public_info(self, game_id: str) -> dict[str, Any]:
         """What someone holding just the invite link may see before joining."""
@@ -309,12 +325,12 @@ class GameService:
         self._mutate(game_id, lambda s: game.remove_player(s, player_id, target_id, self.clock()))
         # A player removed from a lobby is gone; mid-game they stay on as a spectator.
         if game.find_player(self._game(game_id), target_id) is None:
-            self._revoke_token(game_id, target_id)
+            self._forget_seat(game_id, target_id)
 
     def leave_game(self, game_id: str, player_id: str) -> None:
         """Leave a lobby (not the host). The player's token stops working."""
         self._mutate(game_id, lambda s: game.leave_lobby(s, player_id, self.clock()))
-        self._revoke_token(game_id, player_id)
+        self._forget_seat(game_id, player_id)
 
     def set_color(self, game_id: str, player_id: str, color: Any) -> None:
         """Pick your tank's colour, in the lobby."""
@@ -330,117 +346,10 @@ class GameService:
                 if gid == game_id and pid == player_id:
                     del self.tokens[th]
 
-    # -- accounts ---------------------------------------------------------------
-
-    def sign_in(self, google_sub: str, name: str) -> dict[str, Any]:
-        """Sign in (creating the account on first use) after the API has verified a
-        Google ID token. Returns a new session token, shown to the client once."""
-        if not is_storable_text(google_sub):
-            raise ServiceError("unauthorized", "Google sign-in failed. Try again.", 401)
-        name = "".join(ch for ch in name if is_storable_text(ch))  # Google's name, not the player's typing
-        name = " ".join(name.split())[:64] or "Player"
-        now = self.clock()
-        token = secrets.token_urlsafe(32)
-        try:
-            user = self.store.upsert_google_user(google_sub, name, secrets.token_hex(8), now)
-            self.store.add_auth_session(hash_token(token), user.id, now, now + self.cfg.session_ttl_days * 86_400)
-        finally:
-            self.sessions.clear()  # the name may have changed
-        return {"token": token, "user": {"id": user.id, "name": user.name}}
-
-    def session_user(self, token: str | None) -> User:
-        """The user a session token belongs to (401 if missing, unknown or expired)."""
-        if not token:
-            raise ServiceError("unauthorized", "Sign in first.", 401)
-        user = self.sessions.user(hash_token(token))
-        if user is None:
-            raise ServiceError("unauthorized", "Your sign-in has expired. Sign in again.", 401)
-        return user
-
-    def sign_out(self, token: str) -> None:
-        try:
-            self.store.delete_auth_session(hash_token(token))
-        finally:
-            self.sessions.clear()
-
-    def user_games(self, user_id: str) -> list[dict[str, Any]]:
-        """The seats an account holds, newest game first."""
-        return [
-            {"game_id": s.game_id, "lobby_name": s.lobby_name, "player_id": s.player_id, "name": s.name,
-             "status": s.status, "is_host": s.is_host}
-            for s in self.store.user_seats(user_id)
-        ]
-
-    def link_seats(self, user_id: str, tokens: list[str]) -> int:
-        """Link seats the client already holds tokens for (joined before signing in) to the
-        account, so the account can open them on other devices. A seat token proves the
-        seat is yours; seats owned by another account, or a second seat in a game where the
-        account already has one, are skipped. Returns how many seats were newly linked."""
-        with self._global:
-            hits = [self.tokens.get(hash_token(t)) for t in dict.fromkeys(tokens) if is_storable_text(t)]
-        seats = [hit for hit in hits if hit is not None]
-        linked = 0
-        # The client sends every token it holds on each visit; one query finds the few to write.
-        for game_id, player_id in self.store.unlinked_seats(user_id, seats) if seats else []:
-            with self._locked(game_id):  # so a concurrent removal can't race the link
-                state = self.get(game_id)
-                if state is not None and game.find_player(state, player_id) is not None:
-                    linked += self.store.link_seat(game_id, player_id, user_id)
-        return linked
-
-    def seat_owners(self, user_id: str | None, tokens: list[str]) -> list[str]:
-        """Whose seat each token opens, from the caller's side: "yours" (linked to this
-        account), "other" (linked to another account, or to any account when signed out),
-        "free" (on no account) or "unknown" (not a live seat). A device keeps only the
-        seats it may show, since an account's games belong on that account's sessions."""
-        with self._global:
-            hits = [self.tokens.get(hash_token(t)) if is_storable_text(t) else None for t in tokens]
-        owners = self.store.seat_owners([h for h in hits if h]) if any(hits) else {}
-
-        def status(hit: tuple[str, str] | None) -> str:
-            if hit not in owners:
-                return "unknown"
-            owner = owners[hit]
-            return "free" if owner is None else "yours" if owner == user_id else "other"
-
-        return [status(hit) for hit in hits]
-
-    def claim_seat(self, game_id: str, user_id: str) -> dict[str, str]:
-        """A fresh token for the account's seat in this game, so it can be played from
-        another device. Earlier tokens for the seat keep working."""
-        player_id = self.store.user_seat(game_id, user_id) if is_storable_text(game_id) else None
-        if player_id is None:
-            raise ServiceError("not_found", "You have no seat in this game.", 404)
-        token = secrets.token_urlsafe(24)
-        th = hash_token(token)
-        with self._locked(game_id):
-            # Under the game lock, so a concurrent removal can't leave a dangling token.
-            if game.find_player(self._game(game_id), player_id) is None:
-                raise ServiceError("not_found", "You have no seat in this game.", 404)
-            self.store.add_seat_token(th, game_id, player_id, self.clock())
-            with self._global:
-                self.tokens[th] = (game_id, player_id)
-        return {"game_id": game_id, "player_id": player_id, "token": token}
-
-    def reset_seat_token(self, game_id: str, player_id: str) -> dict[str, str]:
-        """Replace every token for this seat (its rejoin link, other devices, claimed
-        tokens) with one new token, and unlink the seat from its account. The caller
-        relinks it with the new token if it is signed in. Returns the new credentials."""
-        if not self.action_limiter.allow(player_id):
-            raise ServiceError("rate_limited", "Slow down: too many requests.", 429)
-        token = secrets.token_urlsafe(24)
-        th = hash_token(token)
-        with self._locked(game_id):
-            # Under the game lock, so a concurrent removal or claim can't slip in between.
-            if game.find_player(self._game(game_id), player_id) is None:
-                raise ServiceError("not_found", "You have no seat in this game.", 404)
-            with self._unsure.writing(game_id):
-                self.store.reset_seat_tokens(game_id, player_id, th)
-            self._revoke_token(game_id, player_id)
-            with self._global:
-                self.tokens[th] = (game_id, player_id)
-        self.on_revoke(game_id, player_id)
-        return {"game_id": game_id, "player_id": player_id, "token": token}
+    def _forget_seat(self, game_id: str, player_id: str) -> None:
+        """A player who left the lobby: their tokens stop working, and the seat is gone."""
+        self._revoke_token(game_id, player_id)
+        self.seat_index.drop(game_id, player_id)
 
     # -- game actions -----------------------------------------------------------
 

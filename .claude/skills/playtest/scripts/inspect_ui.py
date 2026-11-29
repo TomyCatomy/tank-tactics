@@ -209,20 +209,33 @@ DIFF_JS = """async ([a, b]) => {
 # == games set up identically on both servers ==============================================
 
 class Api:
-    def __init__(self, url: str):
+    """Every seat it makes is on one device account (the server's first ``session``), which each
+    page is given too (``device_session``), so any page can open any seat. A server from before
+    device accounts sends none, and ignores the header."""
+
+    def __init__(self, url: str, session: str | None = None):
         self.c = httpx.Client(base_url=url, timeout=20, trust_env=False)
+        self.session = session
 
     def call(self, method: str, path: str, seat: dict | None = None, **kw) -> dict:
         headers = {"Authorization": f"Bearer {seat['token']}"} if seat else {}
+        session = (seat or {}).get("session") or self.session
+        if session:
+            headers["X-Session"] = session
         r = self.c.request(method, path, headers=headers, **kw)
         if r.status_code >= 300:
             raise RuntimeError(f"{method} {path}: {r.status_code} {r.text[:200]}")
-        return r.json() if r.content else {}
+        out = r.json() if r.content else {}
+        if isinstance(out, dict) and out.get("session") and not self.session:
+            self.session = out["session"]
+        return out
 
     def lobby(self, names: list[str], cfg: dict) -> list[dict]:
         seats = [self.call("POST", "/api/games", json={"name": names[0], "config": cfg})]
         for n in names[1:]:
             seats.append(self.call("POST", f"/api/games/{seats[0]['game_id']}/join", json={"name": n}))
+        for seat in seats:
+            seat["session"] = self.session
         return seats
 
     def post(self, seat: dict, what: str, body: dict | None = None) -> dict:
@@ -259,6 +272,11 @@ def make_fixtures(api: Api) -> dict:
     d = fx["finished"] = api.started(["Ana", "Ben"], {**cfg, "start": {"hp": 1, "ap": 2, "action_range": 12}, "jury": {"enabled": False}})
     api.post(d[0], "action", {"type": "shoot", "target_id": d[1]["player_id"]})
     return fx
+
+
+def device_session(fx: dict) -> str | None:
+    """The device account that holds every fixture seat (None on a server from before them)."""
+    return next((s.get("session") for v in fx.values() if isinstance(v, list) for s in v if isinstance(s, dict)), None)
 
 
 def game_ids(fx: dict) -> list[str]:
@@ -484,6 +502,10 @@ def capture(browsers, device: str, version: Version, group: str, outdir: Path) -
     if phone and real_engine != "firefox":
         kw["is_mobile"] = True
     ctx = b.new_context(**kw)
+    session = device_session(version.fx)
+    if session:  # this browser is the device that holds the fixture seats
+        ctx.add_init_script("try { localStorage.getItem('tt.device') || localStorage.setItem('tt.device', "
+                            f"JSON.stringify({{token: {json.dumps(session)}, user: null}})); }} catch {{}}")
     pg = ctx.new_page()
     pg.set_default_timeout(8000)
     errors: list[str] = []
@@ -544,7 +566,7 @@ def inspect_device(device: str, spec: dict) -> dict:
     through a Chromium page, so they come out the same whether devices run in one process or many."""
     from playwright.sync_api import sync_playwright
     out, groups = Path(spec["out"]), spec["groups"]
-    versions = [SimpleNamespace(**v, api=Api(v["url"])) for v in spec["versions"]]
+    versions = [SimpleNamespace(**v, api=Api(v["url"], device_session(v["fx"]))) for v in spec["versions"]]
     two = len(versions) == 2
     res: dict = {"screens": [], "notes": [], "log": [], "error": None}
     pw = sync_playwright().start()
