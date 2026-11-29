@@ -1,12 +1,14 @@
 // The open game: its WebSocket, the latest per-viewer state from the server, and UI state.
 // The server is the source of truth: the client only renders what it sends and posts intents.
-import { api } from '../api.js';
+import { api, ensureDevice } from '../api.js';
 import { $, h, messageCard } from '../dom.js';
 import { fmtDur, isolate, last } from '../format.js';
 import { notify, toast } from '../notify.js';
 import { route } from '../router.js';
-import { saved } from '../storage.js';
+import { saved, sessionTokens } from '../storage.js';
+import { cachedView, forgetOtherSeats, forgetView, rememberView } from '../views.js';
 import { trackUnread } from './chat.js';
+import { isOwnerError, showElsewhere } from './elsewhere.js';
 import { notificationFor } from './events.js';
 import { render, renderConnectionBadge } from './view.js';
 
@@ -21,6 +23,8 @@ export function startGame(gid) {
     state: null,        // the latest view from the server
     offset: 0,          // server clock minus ours, in seconds
     ws: null, retry: 0, reconnecting: false, stopped: false,
+    syncing: false,     // showing a cached view until the server sends a live one
+    syncSlow: false,    // ...and it has taken long enough to say so
     resetting: false,   // a link reset is in flight: the server is about to drop this socket
     layout: null,       // 'lobby' | 'match' | 'closed': which screen is built
     nodes: null,        // that screen's long-lived elements
@@ -28,7 +32,21 @@ export function startGame(gid) {
     chat: 'public', unread: {}, lastLogId: null, lastMsgId: null,
     configDirty: false, configKey: null,
   };
-  $('#app').replaceChildren(h('div', { class: 'spinner' }, 'Connecting…'));
+  const cached = cachedView(G.token);
+  if (cached) {
+    // Draw the last view at once (with its own clock offset); the socket's first push replaces it.
+    G.syncing = true;
+    onState(cached.state, cached.offset);
+    // Normally the live view lands within a moment; say so only if it's taking a while.
+    const session = G;
+    setTimeout(() => {
+      if (session !== G || !session.syncing) return;
+      session.syncSlow = true;
+      renderConnectionBadge();
+    }, 1000);
+  } else {
+    $('#app').replaceChildren(h('div', { class: 'spinner' }, 'Connecting…'));
+  }
   connect(G);
   G.timer = setInterval(updateCountdowns, 1000);
 }
@@ -46,7 +64,11 @@ function connect(session) {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const ws = new WebSocket(`${proto}://${location.host}/ws/${encodeURIComponent(session.gid)}`);
   session.ws = ws;
-  ws.onopen = () => ws.send(JSON.stringify({ type: 'auth', token: session.token }));
+  // The seat token, and this device's sessions: a seat only opens for the account that owns it.
+  ws.onopen = async () => {
+    await ensureDevice().catch(() => { });
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'auth', token: session.token, sessions: sessionTokens() }));
+  };
   ws.onmessage = (ev) => {
     if (session.stopped || session.ws !== ws) return;
     let msg;
@@ -59,6 +81,8 @@ function connect(session) {
     } else if (msg.type === 'error') {
       if (session.resetting) return; // our own reset closing this socket; replaceToken reconnects
       session.stopped = true;
+      forgetView(session.token);
+      if (isOwnerError(msg.error.code)) { showElsewhere(session.gid, session.token, msg.error); return; }
       if (saved.dropSeat(session.gid, session.token)) { route(); return; } // continue as another local seat
       $('#topbar-game').replaceChildren();
       $('#topbar-info').replaceChildren();
@@ -80,6 +104,7 @@ function connect(session) {
  */
 export function replaceToken(session, token) {
   saved.replaceToken(session.gid, session.token, token);
+  forgetView(session.token);
   session.token = token;
   if (session === G) reconnectNow(session);
 }
@@ -102,11 +127,18 @@ export async function refresh() {
 
 /** POST to this game as the current seat; errors become a toast. Returns whether it worked. */
 export async function post(path, body) {
+  const session = G;
   try {
-    await api('POST', `/api/games/${G.gid}/${path}`, body, G.token);
+    const { gid, token } = session; // the session may close while the request is out (leaving does that)
+    await api('POST', `/api/games/${gid}/${path}`, body, token);
+    forgetOtherSeats(gid, token); // what they last saw no longer holds
     return true;
   } catch (e) {
-    toast(e.message, 'error');
+    if (isOwnerError(e.code) && !session.stopped) { // the seat went to another device meanwhile
+      forgetView(session.token);
+      stopGame();
+      showElsewhere(session.gid, session.token, e);
+    } else toast(e.message, 'error');
     return false;
   }
 }
@@ -127,20 +159,23 @@ export const isMe = (p) => p.id === G.state.viewer_id;
 
 // ----- Incoming state
 
-function onState(st) {
+/** A view arrived (or, with `offset`, a cached one is being shown before the live one arrives). */
+function onState(st, offset) {
   if (!G) return;
   const prev = G.state;
   // Ignore stale snapshots (HTTP refresh and socket push can race).
   if (prev && st.log.length && prev.log.length && last(st.log).id < last(prev.log).id) return;
   G.state = st;
-  G.offset = st.server_now - Date.now() / 1000;
+  G.offset = offset ?? st.server_now - Date.now() / 1000;
+  if (offset === undefined) rememberView(G.token, st);
   const creds = saved.get(G.gid) || {};
   if (!creds.playerId || !creds.name) {
     saved.set(G.gid, { ...creds, token: G.token, playerId: st.viewer_id, name: me()?.name });
   }
-  saved.setLobbyName(G.gid, st.game.config.lobby_name); // for the start page's list of games
+  saved.setSummary(G.gid, st.game.config.lobby_name, st.game.status); // for the start page's list of games
   if (prev) {
-    for (const e of st.log) {
+    // What happened while the cached view was shown happened while we were away: no pop-ups for it.
+    if (!G.syncing) for (const e of st.log) {
       const n = e.id > (G.lastLogId ?? Infinity) && notificationFor(e, st.viewer_id);
       if (n) notify(...n);
     }
@@ -149,6 +184,7 @@ function onState(st) {
     G.lastMsgId = st.messages.length ? last(st.messages).id : 0;
   }
   G.lastLogId = st.log.length ? last(st.log).id : 0;
+  if (offset === undefined) G.syncing = G.syncSlow = false;
   render();
 }
 

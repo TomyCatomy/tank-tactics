@@ -9,11 +9,9 @@ from fastapi.testclient import TestClient
 from tank_tactics.api import create_app
 from tank_tactics.config import GameConfig
 
-from ..support import make_service, place, with_base_rules
+from ..support import make_service, place, seat_auth, with_base_rules, ws_auth
 
-
-def auth(p: dict) -> dict:
-    return {"Authorization": f"Bearer {p['token']}"}
+auth = seat_auth
 
 
 def new_game(client: TestClient, names=("Ann", "Bob", "Cat"), config=None) -> list[dict]:
@@ -58,7 +56,7 @@ def test_websocket_pushes_redacted_state(api):
     place(svc, gid, {ann["player_id"]: (0, 0), bob["player_id"]: (5, 5), cat["player_id"]: (6, 6)})
 
     with client.websocket_connect(f"/ws/{gid}") as ws:
-        ws.send_json({"type": "auth", "token": ann["token"]})
+        ws.send_json(ws_auth(ann))
         first = ws.receive_json()
         assert first["type"] == "state" and first["state"]["viewer_id"] == ann["player_id"]
 
@@ -216,7 +214,7 @@ def test_leave_and_close_endpoints(api):
 def _ws_auth(client, player):
     ws = client.websocket_connect(f"/ws/{player['game_id']}")
     ws.__enter__()
-    ws.send_json({"type": "auth", "token": player["token"]})
+    ws.send_json(ws_auth(player))
     assert ws.receive_json()["type"] == "state"
     return ws
 

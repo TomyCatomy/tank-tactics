@@ -1,10 +1,11 @@
 // The start page: sign-in, your games, join by code, create a game.
 import { accountApi, authConfig, browserZone, serverDefaults } from '../api.js';
-import { claimSeat, linkSavedSeats, mountGoogleButton, signOut } from '../auth.js';
+import { claimSeat, forgetOtherAccountsSeats, linkSavedSeats, mountGoogleButton, signOut } from '../auth.js';
 import { configForm } from '../config-form.js';
-import { $, h, nameEl } from '../dom.js';
+import { $, fill, h, nameEl } from '../dom.js';
 import { toast } from '../notify.js';
 import { account, prefs, saved } from '../storage.js';
+import { prefetchView } from '../views.js';
 import { friendlyWarning, nameInput, spinner } from './shared.js';
 
 export async function renderHome() {
@@ -24,25 +25,56 @@ export async function renderHome() {
     return;
   }
   const signInOn = !!auth.google_client_id;
-  let remote = [];
-  if (signInOn && account.token()) {
-    // Runs right after signing in too (that re-renders this page), so seats joined before then get linked.
-    try {
-      await linkSavedSeats();
-      remote = await accountApi('GET', '/api/me/games');
-    } catch (e) { if (!account.token()) toast(e.message, 'error'); }
-  }
   const user = signInOn ? account.get()?.user : null;
   const gButton = signInOn && !user ? h('div', { class: 'gsi-button' }) : null;
-
-  app.replaceChildren(h('div', { class: 'home' },
+  // The games saved here show at once; the account's other seats are added when they arrive.
+  const games = h('div', { class: 'home-games-slot' }, myGamesCard([], user));
+  const home = h('div', { class: 'home' },
     h('section', { class: 'hero' }, h('h1', {}, 'Tank Tactics'),
       h('p', {}, 'Everyone gets one tank and one action point a day. Spend AP to move, shoot, upgrade range or gift it to a friend. Make alliances. Break them. Last tank standing wins.')),
     signInOn ? accountCard(user, gButton) : null,
-    myGamesCard(remote, user),
+    games,
     joinCard(),
-    createCard(defaults, allowDebug, user)));
+    createCard(defaults, allowDebug, user));
+  app.replaceChildren(home);
   if (gButton) mountGoogleButton(gButton, auth.google_client_id);
+  whenIdle(prefetchLiveGames);
+  if (signInOn && account.token()) {
+    // Runs right after signing in too (that re-renders this page), so seats joined before then get
+    // linked. Those are saved here already, so listing the account's seats needn't wait for it.
+    const [linked, listed] = await Promise.allSettled([linkSavedSeats(), accountApi('GET', '/api/me/games')]);
+    if (!account.token()) {
+      // The sign-in expired: say so once, and the account's games leave the device with it.
+      const why = listed.reason || linked.reason;
+      if (why) toast(why.message, 'error');
+      await forgetOtherAccountsSeats().catch(() => { });
+      if (home.isConnected) renderHome();
+      return;
+    }
+    if (listed.status === 'fulfilled' && home.isConnected) fill(games, myGamesCard(listed.value, user));
+  }
+}
+
+/** Games worth opening instantly: the most recent few on this device that aren't over. */
+const PREFETCH_COUNT = 6;
+function prefetchLiveGames() {
+  Object.entries(saved.all())
+    .filter(([, v]) => v.token && v.status !== 'finished' && v.status !== 'closed')
+    .sort((a, b) => (b[1].savedAt || 0) - (a[1].savedAt || 0))
+    .slice(0, PREFETCH_COUNT)
+    .forEach(([gid]) => prefetchGame(gid));
+}
+
+/** Fetch a saved game's view for the game page to show at once, noting its name and status. */
+function prefetchGame(gid) {
+  const v = saved.get(gid);
+  if (!v?.token) return;
+  prefetchView(gid, v.token).then((st) => { if (st) saved.setSummary(gid, st.game.config.lobby_name, st.game.status); });
+}
+
+function whenIdle(fn) {
+  if (window.requestIdleCallback) requestIdleCallback(fn, { timeout: 2000 });
+  else setTimeout(fn, 200);
 }
 
 function accountCard(user, gButton) {
@@ -62,7 +94,7 @@ function myGamesCard(remote, user) {
     .sort((a, b) => (b[1].savedAt || 0) - (a[1].savedAt || 0))
     .map(([gid, v]) => {
       const r = remote.find((g) => g.game_id === gid); // the server's lobby name is newer than the saved one
-      return { gid, name: v.name, status: r?.status, lobbyName: r ? r.lobby_name : v.lobbyName };
+      return { gid, name: v.name, status: r ? r.status : v.status, lobbyName: r ? r.lobby_name : v.lobbyName };
     });
   for (const g of remote) {
     if (!local[g.game_id]) games.push({ gid: g.game_id, name: g.name, status: g.status, lobbyName: g.lobby_name, remote: true });
@@ -79,7 +111,11 @@ function myGamesCard(remote, user) {
   const fold = h('details', { class: 'fold games-fold', open: !prefs.get('gamesFolded') },
     h('summary', {}, h('h2', {}, user ? 'Your games' : 'Your games on this device'),
       h('span', { class: 'muted small' }, `(${games.length})`)),
-    h('ul', { class: 'plist' }, games.map((g) => h('li', { class: 'clickable', onclick: () => open(g) },
+    // Pointing at a game (or touching it) starts loading it, so opening it shows it at once.
+    h('ul', { class: 'plist' }, games.map((g) => h('li', {
+      class: 'clickable', onclick: () => open(g),
+      onpointerenter: g.remote ? null : () => prefetchGame(g.gid), onpointerdown: g.remote ? null : () => prefetchGame(g.gid),
+    },
       h('span', { class: 'pname' },
         g.lobbyName ? [nameEl(g.lobbyName), h('span', { class: 'muted small' }, ` · ${g.gid}`)] : g.gid,
         g.name ? h('span', { class: 'muted' }, ' · ', nameEl(g.name)) : null,

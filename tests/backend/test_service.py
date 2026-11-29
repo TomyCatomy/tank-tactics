@@ -11,7 +11,7 @@ from tank_tactics import game
 from tank_tactics.service import ServiceError
 
 
-from ..support import DAY, T0, make_service, place, setup_game
+from ..support import DAY, T0, make_service, place, sessions_of, setup_game
 
 # 6. Tick catch-up across a real restart -----------------------------------------
 
@@ -48,7 +48,7 @@ def test_full_state_round_trips_through_db(db):
     after = svc2.view(gid, a)
     assert json.dumps(before, sort_keys=True) == json.dumps(after, sort_keys=True)
     # Tokens still work after restart.
-    assert svc2.authenticate(gid, players[1]["token"]) == b
+    assert svc2.authenticate(gid, players[1]["token"], sessions_of(players[1])) == b
 
 
 # 9. Concurrency ----------------------------------------------------------------
@@ -153,7 +153,7 @@ def test_lobby_removal_revokes_token():
     bob = svc.join_game(gid, "Bob")
     svc.remove_player(gid, host["player_id"], bob["player_id"])
     with pytest.raises(ServiceError) as e:
-        svc.authenticate(gid, bob["token"])
+        svc.authenticate(gid, bob["token"], sessions_of(bob))
     assert e.value.status == 401
 
 
@@ -192,13 +192,13 @@ def test_leave_revokes_token_and_close_persists(db):
 
     svc.leave_game(gid, bob["player_id"])
     with pytest.raises(ServiceError) as e:
-        svc.authenticate(gid, bob["token"])
+        svc.authenticate(gid, bob["token"], sessions_of(bob))
     assert e.value.status == 401
-    assert svc.authenticate(gid, cat["token"]) == cat["player_id"]  # nobody else affected
+    assert svc.authenticate(gid, cat["token"], sessions_of(cat)) == cat["player_id"]  # nobody else affected
 
     svc.close_game(gid, host["player_id"])
     # Tokens survive a close, so players can still open the game and see that it was closed.
-    assert svc.authenticate(gid, host["token"]) == host["player_id"]
+    assert svc.authenticate(gid, host["token"], sessions_of(host)) == host["player_id"]
     assert svc.public_info(gid)["status"] == "closed"
     with pytest.raises(ServiceError) as e:
         svc.join_game(gid, "Dan")
@@ -215,7 +215,7 @@ def test_mid_game_removal_keeps_token_for_spectating():
     svc, _ = make_service()
     gid, (a, b, c), players = setup_game(svc)
     svc.remove_player(gid, a, b)
-    assert svc.authenticate(gid, players[1]["token"]) == b  # still in the game, as a spectator
+    assert svc.authenticate(gid, players[1]["token"], sessions_of(players[1])) == b  # still in the game, as a spectator
 
 
 # Finished games leave memory --------------------------------------------------
@@ -244,7 +244,7 @@ def test_finished_game_is_evicted_but_still_served(db):
     assert gid not in svc2.games  # not loaded on boot
     assert svc2.get(gid).status == "finished"
     assert [m["text"] for m in svc2.view(gid, a)["messages"]] == ["gg", "well played"]
-    assert svc2.authenticate(gid, creds[0]["token"]) == a
+    assert svc2.authenticate(gid, creds[0]["token"], sessions_of(creds[0])) == a
     svc2.store.close()
 
 

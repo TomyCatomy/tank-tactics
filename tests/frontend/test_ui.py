@@ -11,6 +11,8 @@ import pytest
 
 from tank_tactics.config import GameConfig
 
+from ..support import seat_auth
+
 
 def create_game(server, players=("Host", "Bob"), config=None) -> list[dict]:
     with httpx.Client(base_url=server.url) as c:
@@ -19,8 +21,18 @@ def create_game(server, players=("Host", "Bob"), config=None) -> list[dict]:
     return [host, *rest]
 
 
-def open_as(page, server, player: dict) -> None:
-    """Open the game with this player's personal rejoin link."""
+def be_device_of(page, server, player: dict) -> None:
+    """Make ``page``'s browser the device that holds this player's seat: give it the device
+    account that ``create_game`` made for the player (its other seats are on other devices then)."""
+    page.goto(f"{server.url}/api/defaults")  # on the site, without running the app
+    page.evaluate("s => localStorage.setItem('tt.device', JSON.stringify({token: s, user: null}))", player["session"])
+
+
+def open_as(page, server, player: dict, own: bool = True) -> None:
+    """Open the game with this player's personal rejoin link, on the player's own device (or,
+    with ``own=False``, on this page's, which the link moves the tank to)."""
+    if own and player.get("session"):
+        be_device_of(page, server, player)
     page.goto(f"{server.url}/#/g/{player['game_id']}?t={player['token']}")
     page.wait_for_selector(".game-code")
 
@@ -43,7 +55,7 @@ def test_no_null_or_undefined_text(server, page, config):
 
     with httpx.Client(base_url=server.url) as c:
         assert c.post(f"/api/games/{host['game_id']}/start",
-                      headers={"Authorization": f"Bearer {host['token']}"}).status_code == 200
+                      headers=seat_auth(host)).status_code == 200
     page.wait_for_selector("svg.board")
     for text in (visible_text(page, "header"), visible_text(page, "#app")):
         assert "null" not in text and "undefined" not in text, text
@@ -110,7 +122,7 @@ def test_rules_modal_survives_state_push_and_fits_phone(server, page):
 
     with httpx.Client(base_url=server.url) as c:
         assert c.post(f"/api/games/{host['game_id']}/start",
-                      headers={"Authorization": f"Bearer {host['token']}"}).status_code == 200
+                      headers=seat_auth(host)).status_code == 200
     page.wait_for_selector("svg.board", state="attached")
     assert page.locator("#rules-modal").is_visible()
 
@@ -512,7 +524,7 @@ def test_phone_lobby_chat_tab_counts_unread(server, browser):
         page.wait_for_selector(".lobby-overview.active")
         with httpx.Client(base_url=server.url) as c:
             assert c.post(f"/api/games/{host['game_id']}/chat", json={"to_id": None, "text": "hello"},
-                          headers={"Authorization": f"Bearer {bob['token']}"}).status_code == 201
+                          headers=seat_auth(bob)).status_code == 201
         badge = page.locator(".lobby-tabs .count")
         badge.wait_for()
         assert badge.inner_text() == "1"
@@ -557,14 +569,15 @@ def test_host_names_the_lobby(server, page):
     page.get_by_role("tab", name="Lobby").click()
     assert title.is_visible()
 
-    token = page.evaluate("gid => JSON.parse(localStorage.getItem('tt.games'))[gid].token", gid)
+    host = page.evaluate("""gid => ({token: JSON.parse(localStorage.getItem('tt.games'))[gid].token,
+                                     session: JSON.parse(localStorage.getItem('tt.device')).token})""", gid)
     with httpx.Client(base_url=server.url) as c:  # the longest name, as one word, must not widen the phone page
-        assert c.post(f"/api/games/{gid}/config", headers={"Authorization": f"Bearer {token}"},
+        assert c.post(f"/api/games/{gid}/config", headers=seat_auth(host),
                       json={"config": {"lobby_name": "W" * 40}}).status_code == 200
         page.goto(server.url)
         page.wait_for_selector(".home-games li:has-text('WWWW')")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        c.post(f"/api/games/{gid}/config", headers={"Authorization": f"Bearer {token}"},
+        c.post(f"/api/games/{gid}/config", headers=seat_auth(host),
                json={"config": {"lobby_name": "Rematch"}})
 
     page.goto("about:blank")  # a second visitor: no saved seat
@@ -577,7 +590,7 @@ def test_host_names_the_lobby(server, page):
     page.click("text=Join game")
     page.wait_for_selector(".game-code")
     with httpx.Client(base_url=server.url) as c:
-        assert c.post(f"/api/games/{gid}/start", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+        assert c.post(f"/api/games/{gid}/start", headers=seat_auth(host)).status_code == 200
     page.wait_for_selector(".game h2.lobby-name:has-text('Rematch')")
 
 
@@ -929,7 +942,7 @@ def test_monthly_presets_never_skip_a_month(server, browser, date, day_preset, l
 def test_range_shading_is_a_straight_line_disc(server, page):
     """The shaded tiles around your tank are exactly the ones in range (dx² + dy² <= range²)."""
     host, _ = create_game(server, config={"board": {"size": 12}, "start": {"action_range": 3}})
-    with httpx.Client(base_url=server.url, headers={"Authorization": f"Bearer {host['token']}"}) as c:
+    with httpx.Client(base_url=server.url, headers=seat_auth(host)) as c:
         assert c.post(f"/api/games/{host['game_id']}/start").status_code == 200
         me = next(p for p in c.get(f"/api/games/{host['game_id']}/state").json()["players"] if p["id"] == host["player_id"])
     open_as(page, server, host)
@@ -946,7 +959,7 @@ def test_range_shading_is_a_straight_line_disc(server, page):
 def test_tapping_another_tank_opens_its_action_sheet(server, page):
     host, _ = create_game(server)
     with httpx.Client(base_url=server.url) as c:
-        r = c.post(f"/api/games/{host['game_id']}/start", headers={"Authorization": f"Bearer {host['token']}"})
+        r = c.post(f"/api/games/{host['game_id']}/start", headers=seat_auth(host))
         assert r.status_code == 200, r.text
     open_as(page, server, host)
     page.get_by_text("Players", exact=True).click()
@@ -961,7 +974,7 @@ def test_me_tab_shows_your_stats_and_actions(server, page):
     page.on("pageerror", lambda e: errors.append(str(e)))
     host, _ = create_game(server)
     with httpx.Client(base_url=server.url) as c:
-        r = c.post(f"/api/games/{host['game_id']}/start", headers={"Authorization": f"Bearer {host['token']}"})
+        r = c.post(f"/api/games/{host['game_id']}/start", headers=seat_auth(host))
         assert r.status_code == 200, r.text
     open_as(page, server, host)
     page.locator(".actions-list", has_text="Upgrade range").wait_for()
@@ -990,7 +1003,7 @@ def test_player_picks_tank_color_in_lobby(server, page):
     page.locator(".sheet .swatch[title='#4363d8']").click()
     page.locator(".sheet").wait_for(state="detached")
     with httpx.Client(base_url=server.url) as c:
-        st = c.get(f"/api/games/{host['game_id']}/state", headers={"Authorization": f"Bearer {host['token']}"}).json()
+        st = c.get(f"/api/games/{host['game_id']}/state", headers=seat_auth(host)).json()
     assert next(p for p in st["players"] if p["id"] == host["player_id"])["color"] == "#4363d8"
     page.wait_for_function("() => getComputedStyle(document.querySelector('.lobby-players .plist .dot')).backgroundColor"
                            " === 'rgb(67, 99, 216)'")
@@ -1001,7 +1014,7 @@ def test_player_picks_tank_color_in_lobby(server, page):
 def test_upgrade_price_rises_after_each_upgrade(server, page):
     host, _ = create_game(server, config={"start": {"ap": 7}})
     with httpx.Client(base_url=server.url) as c:
-        r = c.post(f"/api/games/{host['game_id']}/start", headers={"Authorization": f"Bearer {host['token']}"})
+        r = c.post(f"/api/games/{host['game_id']}/start", headers=seat_auth(host))
         assert r.status_code == 200, r.text
     open_as(page, server, host)
     row = page.locator(".actions-list li", has_text="Upgrade range")

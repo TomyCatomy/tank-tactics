@@ -1,19 +1,21 @@
-"""Optional "Sign in with Google" accounts.
+"""Accounts: a device's own anonymous one, and optional "Sign in with Google".
 
-Accounts are an extra layer over the per-game seat tokens: playing never requires
-one. A signed-in player's seats are linked to their account, so they can list them
-and open them on any device (``/api/me/games``, ``/claim``). Seats joined before
-signing in are linked afterwards from their seat tokens (``/api/me/seats/link``).
+Every seat belongs to an account. A device that isn't signed in plays with its device
+account (``/api/auth/device``). Signing in with Google moves the device account's
+seats to the Google account, which lists them and opens them on any device
+(``/api/me/games``, ``/claim``). Seats from before device accounts are claimed from
+their seat tokens (``/api/me/seats/link``).
 """
 from __future__ import annotations
 
 from fastapi import APIRouter, Request
 
-from ...service import ServiceError
-from ..deps import ServiceDep, SessionTokenDep, UserDep
+from ...errors import ServiceError
+from ..deps import ServiceDep, SessionsDep, SessionTokenDep, UserDep
 from ..google import InvalidGoogleToken
 from ..schemas import (
-    AuthConfig, Credentials, GoogleSignInRequest, LinkSeatsRequest, Ok, SeatsLinked, SignedIn, UserGame, UserOut,
+    AuthConfig, Credentials, GoogleSignInRequest, LinkSeatsRequest, Ok, SeatOwners, SeatsLinked, SignedIn, UserGame,
+    UserOut,
 )
 
 router = APIRouter(prefix="/api", tags=["accounts"])
@@ -26,27 +28,43 @@ def auth_config(request: Request, service: ServiceDep) -> AuthConfig:
     return AuthConfig(google_client_id=service.cfg.google_client_id, discord_connect=request.app.state.discord is not None)
 
 
+def _client(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+@router.post("/auth/device")
+def new_device(request: Request, service: ServiceDep) -> SignedIn:
+    """A new anonymous account for this device, and its session token: send it as
+    ``X-Session`` with every seat request."""
+    if not service.device_limiter.allow(_client(request)):
+        raise ServiceError("rate_limited", "Too many new devices. Try again in a minute.", 429)
+    return SignedIn(**service.new_device())
+
+
 @router.post("/auth/google")
-def sign_in_with_google(body: GoogleSignInRequest, request: Request, service: ServiceDep) -> SignedIn:
+def sign_in_with_google(body: GoogleSignInRequest, request: Request, service: ServiceDep,
+                        sessions: SessionsDep) -> SignedIn:
     """Exchange a Google ID token (the ``credential`` from Google Identity Services)
-    for a session token. Send that as ``Authorization: Bearer`` to the account endpoints."""
+    for a session token. Send that as ``Authorization: Bearer`` to the account endpoints.
+    The seats of the device account in ``X-Session`` move to the Google account, except
+    a second seat in a game, which stays with the device account."""
     verify = request.app.state.google_verifier
     if verify is None:
         raise ServiceError("not_found", "Google sign-in is not enabled on this server.", 404)
-    client = request.client.host if request.client else "unknown"
-    if not service.login_limiter.allow(client):
+    if not service.login_limiter.allow(_client(request)):
         raise ServiceError("rate_limited", "Too many sign-in attempts. Try again in a minute.", 429)
     try:
         identity = verify(body.credential)
     except InvalidGoogleToken:
         raise ServiceError("unauthorized", "Google sign-in failed. Try again.", 401) from None
-    return SignedIn(**service.sign_in(identity.sub, identity.name))
+    return SignedIn(**service.sign_in(identity.sub, identity.name, sessions))
 
 
 @router.post("/auth/logout")
-def sign_out(token: SessionTokenDep, service: ServiceDep) -> Ok:
-    """End this session. Seat tokens already saved on the device keep working."""
-    service.sign_out(token)
+def sign_out(token: SessionTokenDep, service: ServiceDep, sessions: SessionsDep) -> Ok:
+    """End this session, and those in ``X-Session`` (the device account's: the client
+    wipes the device and starts a new one)."""
+    service.sign_out(token, sessions)
     return Ok()
 
 
@@ -63,9 +81,17 @@ def my_games(user: UserDep, service: ServiceDep) -> list[UserGame]:
 
 @router.post("/me/seats/link")
 def link_seats(body: LinkSeatsRequest, user: UserDep, service: ServiceDep) -> SeatsLinked:
-    """Link seats this device already holds tokens for (joined before signing in) to your
-    account, so they show up in ``/api/me/games`` on every device."""
-    return SeatsLinked(linked=service.link_seats(user.id, body.tokens))
+    """Claim the seats no account has yet (from before device accounts) that this device
+    holds tokens for. A Google account skips games where it already has a seat."""
+    return SeatsLinked(linked=service.link_seats(user, body.tokens))
+
+
+@router.post("/seats/owners")
+def seat_owners(body: LinkSeatsRequest, sessions: SessionsDep, service: ServiceDep) -> SeatOwners:
+    """For each seat token this device holds, whether its seat is on one of your accounts
+    (``X-Session``), on another account, or on none yet. The client forgets seats that
+    belong to another account."""
+    return SeatOwners(owners=service.seat_owners(sessions, body.tokens))
 
 
 @router.post("/me/games/{game_id}/claim")

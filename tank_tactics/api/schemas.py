@@ -1,7 +1,7 @@
 """Request and response bodies. Player actions use the game's own ``Action`` union."""
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from pydantic_core import PydanticCustomError
@@ -75,11 +75,13 @@ class ChatRequest(_Body):
 
 
 class Credentials(BaseModel):
-    """Returned once on create/join. The token is the player's secret: keep it."""
+    """Returned once on create/join. The token is the player's secret: keep it. ``session``:
+    a new device account's session token, for a caller that sent none (send it as ``X-Session``)."""
 
     game_id: str
     player_id: str
     token: str
+    session: str | None = None
 
 
 class GameInfo(BaseModel):
@@ -105,8 +107,6 @@ class Ok(BaseModel):
     ok: bool = True
 
 
-# -- accounts -------------------------------------------------------------------------
-
 class AuthConfig(BaseModel):
     google_client_id: str | None  # None = Google sign-in is off
     discord_connect: bool = False  # the lobby can offer "Connect to Discord"
@@ -120,6 +120,11 @@ class LinkSeatsRequest(_Body):
     tokens: list[str] = Field(max_length=500)  # seat tokens saved on this device
 
 
+class SeatOwners(BaseModel):
+    # Per token sent, in order: "yours", "other", "free" or "unknown".
+    owners: list[Literal["yours", "other", "free", "unknown"]]
+
+
 class SeatsLinked(BaseModel):
     linked: int  # seats newly linked to the account
 
@@ -130,7 +135,7 @@ class UserOut(BaseModel):
 
 
 class SignedIn(BaseModel):
-    """Returned once on sign-in. The token is the session secret: keep it."""
+    """Returned once on sign-in (or on making a device account). The token is the session secret."""
 
     token: str
     user: UserOut

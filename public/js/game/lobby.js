@@ -6,6 +6,7 @@ import { isolate } from '../format.js';
 import { copyRow, toast } from '../notify.js';
 import { route } from '../router.js';
 import { saved } from '../storage.js';
+import { forgetView } from '../views.js';
 import { rejoinBlock } from './rejoin.js';
 import { chatPanel, renderChat, scrollChatToEnd, unreadTotal } from './chat.js';
 import { colorButton } from './colors.js';
@@ -104,6 +105,7 @@ function renderStart(need) {
     if (!confirm('Leave this lobby? You can rejoin with the invite link while it is open.')) return;
     const { gid, token } = G; // capture first: the socket's "you're out" message may re-route meanwhile
     if (!(await post('leave'))) return;
+    forgetView(token);
     if (saved.dropSeat(gid, token)) route(); // still have another local seat here
     else location.hash = '#/';
   };

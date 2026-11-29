@@ -1,5 +1,7 @@
 // Hash router: #/ (home), #/join/<id>, #/g/<id>[?t=<rejoin token>].
-import { $ } from './dom.js';
+import { api } from './api.js';
+import { $, h } from './dom.js';
+import { googleSeatCard } from './game/elsewhere.js';
 import { startGame, stopGame } from './game/session.js';
 import { closeSheet } from './notify.js';
 import { renderHome } from './pages/home.js';
@@ -19,11 +21,27 @@ export function route() {
   if (page === 'g' && gid) {
     const token = new URLSearchParams(query || '').get('t');
     if (token) {
-      // Rejoin link: store the token, then drop it from the URL bar.
-      saved.set(gid, { token });
+      // Rejoin link: drop the token from the URL bar, then move the tank to this device.
       history.replaceState(null, '', `#/g/${gid}`);
+      return openRejoinLink(gid, token);
     }
     return startGame(gid);
   }
   return renderHome();
+}
+
+/**
+ * Opening a rejoin link moves the tank to this device's account: the device that had it loses it. A tank on a
+ * Google account doesn't move; it only opens on a session signed in to that account. Any other failure (a
+ * reset link, the network) opens the game anyway, which then says what is wrong.
+ */
+async function openRejoinLink(gid, token) {
+  $('#app').replaceChildren(h('div', { class: 'spinner' }, 'Connecting…'));
+  try {
+    await api('POST', `/api/games/${encodeURIComponent(gid)}/take`, undefined, token);
+  } catch (e) {
+    if (e.code === 'google_account_required') { $('#app').replaceChildren(googleSeatCard()); return; }
+  }
+  if (!saved.seats(gid).some((s) => s.token === token)) saved.set(gid, { token });
+  return startGame(gid);
 }

@@ -1,6 +1,5 @@
 // The player's personal rejoin link, and resetting it if it may have leaked.
 import { api } from '../api.js';
-import { linkSavedSeats } from '../auth.js';
 import { fill, h } from '../dom.js';
 import { copyRow, openSheet, toast } from '../notify.js';
 import { account } from '../storage.js';
@@ -24,7 +23,9 @@ function fillRejoin(el) {
 /** In a match the link lives in a sheet, opened from the Me tab. */
 export function openRejoinSheet() {
   openSheet(h('h3', {}, 'Your rejoin link'),
-    h('p', { class: 'muted small' }, 'Open it on another device to keep playing there. Anyone with it controls your tank and reads your private messages.'),
+    h('p', { class: 'muted small' }, account.token()
+      ? 'If your tank is on your Google account, sign in on another device to play it there. Otherwise open this link there to move it (this device then loses it).'
+      : 'Open it on another device to move your tank there (this device then loses it). Anyone who opens it takes your tank and reads your private messages.'),
     rejoinBlock());
 }
 
@@ -47,8 +48,6 @@ async function resetLink(ev) {
     return;
   }
   replaceToken(session, res.token); // saved even if the player has left the page meanwhile
-  // The reset unlinked the seat from any account; link it back to the one signed in here.
-  if (signedIn) await linkSavedSeats().catch(() => { });
   if (G !== session) return;
   for (const el of document.querySelectorAll('.rejoin')) fillRejoin(el);
   toast('Link reset. Older copies no longer work.', 'good');

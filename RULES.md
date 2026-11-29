@@ -66,6 +66,15 @@ There is a public chat and private messages between any two players. Deals, thre
 betrayals all happen here. Nothing stops you from shooting someone who just gave you AP,
 and nothing stops them from doing it to you.
 
+## Your tank on your devices
+
+Your tank is played from one device at a time. To move it to another device, open your
+**rejoin link** there: the tank moves, and the device that had it loses it. Anyone who
+opens your link takes your tank the same way, so keep it secret (you can reset it).
+
+If you **sign in with Google**, your tanks move to your Google account. They then open on
+any device signed in to that account, and a rejoin link no longer moves them.
+
 ## Optional rules (the host chooses)
 
 ### The jury (on by default)

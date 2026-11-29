@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import httpx
 
+from ..support import seat_auth
 from .test_ui import create_game, open_as
 
 
@@ -44,7 +45,7 @@ def test_reset_in_the_lobby_locks_out_other_devices(server, browser, page):
 def test_reset_from_the_me_tab_mid_game(server, page):
     host, bob = create_game(server)
     with httpx.Client(base_url=server.url) as c:
-        c.post(f"/api/games/{host['game_id']}/start", headers={"Authorization": f"Bearer {host['token']}"})
+        c.post(f"/api/games/{host['game_id']}/start", headers=seat_auth(host))
     open_as(page, server, bob)
     page.get_by_role("button", name="Your rejoin link").click()
     old = rejoin_value(page)
@@ -52,11 +53,11 @@ def test_reset_from_the_me_tab_mid_game(server, page):
     assert rejoin_value(page) != old  # the open sheet shows the new link
     with httpx.Client(base_url=server.url) as c:
         assert c.get(f"/api/games/{host['game_id']}/state",
-                     headers={"Authorization": f"Bearer {bob['token']}"}).status_code == 401
+                     headers=seat_auth(bob)).status_code == 401
     # Still connected: the board keeps updating after the socket was replaced.
     page.locator(".sheet-backdrop button", has_text="Close").click()
     with httpx.Client(base_url=server.url) as c:
         c.post(f"/api/games/{host['game_id']}/chat", json={"text": "still here?"},
-               headers={"Authorization": f"Bearer {host['token']}"})
+               headers=seat_auth(host))
     page.get_by_role("tab", name="Chat").click()
     page.wait_for_selector("text=still here?")

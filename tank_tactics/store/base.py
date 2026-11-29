@@ -27,6 +27,7 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.sql import Executable
 
 from .dropped import ConnectionDropped, is_dropped
+from .migrate import migrate
 from .schema import Base
 
 T = TypeVar("T")
@@ -117,7 +118,8 @@ class StoreBase:
 
 
 def _create_tables(engine: Engine) -> None:
-    """Create missing tables and indexes, all or none."""
+    """Bring older tables up to date, then create missing tables and indexes, all or none."""
+    migrate(engine)
     with engine.connect() as conn:
         if engine.dialect.name == "postgresql":
             conn = conn.execution_options(isolation_level="READ COMMITTED")  # not autocommit

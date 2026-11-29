@@ -25,8 +25,14 @@ The parent tells you the mode (`open` or `review`), the worktree path, the branc
 
 ## Mode: review
 
-1. **Find the run for the PR's head commit:** `gh pr view <PR> --json headRefOid,statusCheckRollup`, then `gh run list --commit <sha> --workflow CI --json databaseId,status,conclusion`. If the run is still going, or the head has moved on since the parent started you, say so and stop.
-2. **Download the reports** into your scratchpad: `gh run download <id> -n playtest-report -n ui-report -D <scratchpad>/ci`.
+1. **Find the run for the PR's head commit:** `gh pr view <PR> --json headRefOid,statusCheckRollup`, then `gh run list --commit <sha> --workflow CI --event pull_request --json databaseId,status,conclusion`. If the run is still going, or the head has moved on since the parent started you, say so and stop.
+2. **Download the reports** into a new, empty directory named after the run: `gh run download <id> -n playtest-report -n ui-report -D <scratchpad>/ci/<id>`, which creates `<id>/playtest-report` and `<id>/ui-report`. If `<id>` already exists (an earlier review, a re-run of the jobs, a failed download), use a new name such as `<id>-2`. Never reuse a directory or extract over existing files. Any download error, such as "file exists" or a partial extraction, means the download failed: don't explain it away or read anything from that directory.
+   Before trusting the reports, check that they're this run's, against `gh run view <id> --log | grep -E "HEAD is now at|BASELINE:|playtest, seed"`:
+   - `Current:` in `report.md` names the merge commit that `ui-inspection` checked out (`HEAD is now at <merge> Merge <head> into <base>`), and `<head>` is the PR's head commit.
+   - `Baseline:` in `report.md` is the log's `BASELINE:` commit.
+   - `seed` in `playtest.json` is the one the `playtest` job printed.
+
+   If the download fails or anything doesn't match, give no verdict from those files: download again into another new directory and repeat the checks. If that fails too, hand back.
 3. **Read the playtest result.** From `playtest.json`, note the seed, the scenario and check counts, and any failures or skips. If the `tests` check failed, read only the failing tests from its log (`gh run view <id> --log-failed`).
 4. **Look at the screenshots.** Follow step 4 of `.claude/skills/playtest/SKILL.md` on the downloaded `ui-report`: start from `report.md`, then open the side-by-side images it flags as new findings, any screen it ranks as changed beyond game-board noise, and every `iphone` screen if the diff touches `public/`. Don't open the others.
 5. **Triage any failure** as the skill's step 5 describes. To tell a real bug from a flaky one, re-run just that part locally with CI's seed (`playtest.py --seed <S> --only <scenario>`). Don't re-run anything that passed.
@@ -48,7 +54,7 @@ Stop and report to the parent, without fixing anything, if any of these happens:
 - A test or a scenario fails, unless a re-run with the same seed shows it's flaky. Report flaky failures too.
 - The UI inspection has a new finding, or an image shows something odd that you can't clearly put down to the intended change.
 - A scenario looks out of date because the rule changed on purpose. The parent updates the skill.
-- The branch is dirty, the rebase conflicts, the harness can't run, a CI job failed for a reason other than a test (setup, timeout), or the artifacts are missing.
+- The branch is dirty, the rebase conflicts, the harness can't run, a CI job failed for a reason other than a test (setup, timeout), or the artifacts are missing or can't be downloaded and matched to the run.
 - Anything else where you'd have to guess what the user wants.
 
 In `open` mode, if you hand back before step 2 (a dirty branch or a rebase conflict), don't push or open the PR. A failure in the local checks comes after the push: leave the PR open, since the parent will push a fix to it. In `review` mode, still write the verdict into the pull request, as **Not safe to ship** with the problems listed.

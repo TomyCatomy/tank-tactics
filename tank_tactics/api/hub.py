@@ -18,6 +18,7 @@ class Hub:
     def __init__(self, service: GameService):
         self.service = service
         self.sockets: dict[str, dict[WebSocket, str]] = {}  # game id -> {socket: player id}
+        self.accounts: dict[WebSocket, frozenset[str]] = {}  # socket -> the account ids it presented
         self.wake = asyncio.Event()  # set on every change so the scheduler recomputes its sleep
         self._loop: asyncio.AbstractEventLoop | None = None
         self._tasks: set[asyncio.Task[Any]] = set()
@@ -29,6 +30,7 @@ class Hub:
         self._loop = loop
         self.service.on_change = self._on_change
         self.service.on_revoke = self._on_revoke
+        self.service.on_owner_change = self._on_owner_change
 
     def spawn(self, coro: Coroutine[Any, Any, Any]) -> None:
         task = asyncio.ensure_future(coro)
@@ -37,11 +39,13 @@ class Hub:
 
     # -- connections ------------------------------------------------------------------
 
-    def connect(self, game_id: str, ws: WebSocket, player_id: str) -> None:
+    def connect(self, game_id: str, ws: WebSocket, player_id: str, accounts: frozenset[str] = frozenset()) -> None:
         self.sockets.setdefault(game_id, {})[ws] = player_id
+        self.accounts[ws] = accounts
 
     def disconnect(self, game_id: str, ws: WebSocket) -> None:
         self.sockets.get(game_id, {}).pop(ws, None)
+        self.accounts.pop(ws, None)
 
     async def send_state(self, game_id: str, ws: WebSocket, player_id: str) -> None:
         await ws.send_json({"type": "state", "state": self.service.view(game_id, player_id)})
@@ -61,10 +65,12 @@ class Hub:
             except Exception:
                 self.disconnect(game_id, ws)
 
-    async def kick(self, game_id: str, player_id: str, code: str, message: str) -> None:
-        """Tell every socket open as this player why it is being closed, then close it."""
+    async def kick(self, game_id: str, player_id: str, code: str, message: str,
+                   keep: frozenset[str] | None = None) -> None:
+        """Tell every socket open as this player why it is being closed, then close it.
+        With ``keep``, sockets opened with a session of one of those accounts stay."""
         for ws, pid in list(self.sockets.get(game_id, {}).items()):
-            if pid != player_id:
+            if pid != player_id or (keep is not None and self.accounts.get(ws, frozenset()) & keep):
                 continue
             self.disconnect(game_id, ws)
             try:
@@ -87,6 +93,14 @@ class Hub:
             self._loop.call_soon_threadsafe(self.spawn, self.kick(
                 game_id, player_id, "link_reset",
                 "Your rejoin link was reset, so this device's copy no longer works. Open the new link to continue."))
+
+    def _on_owner_change(self, game_id: str, player_id: str, keep: frozenset[str]) -> None:
+        # The seat moved to another account: sockets of sessions without it lose the seat.
+        if self._loop is not None:
+            self._loop.call_soon_threadsafe(self.spawn, self.kick(
+                game_id, player_id, "seat_moved",
+                "This tank was moved to another device with its rejoin link. Open the link here to move it back.",
+                keep))
 
     def _changed(self, game_id: str, entries: list[game.LogEntry]) -> None:
         self.wake.set()  # e.g. a game just started: the next due tick moved earlier
