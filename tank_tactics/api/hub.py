@@ -31,6 +31,7 @@ class Hub:
         self.service.on_change = self._on_change
         self.service.on_revoke = self._on_revoke
         self.service.on_owner_change = self._on_owner_change
+        self.service.on_delete = self._on_delete
 
     def spawn(self, coro: Coroutine[Any, Any, Any]) -> None:
         task = asyncio.ensure_future(coro)
@@ -79,6 +80,16 @@ class Hub:
             except Exception:
                 pass
 
+    async def drop_game(self, game_id: str, message: str) -> None:
+        """Close every socket open on a game that was deleted, saying why."""
+        for ws in list(self.sockets.pop(game_id, {})):
+            self.accounts.pop(ws, None)
+            try:
+                await ws.send_json({"type": "error", "error": {"code": "game_deleted", "message": message}})
+                await ws.close(code=4404)
+            except Exception:
+                pass
+
     # -- change notifications ---------------------------------------------------------
 
     def _on_change(self, game_id: str, entries: list[game.LogEntry]) -> None:
@@ -101,6 +112,10 @@ class Hub:
                 game_id, player_id, "seat_moved",
                 "This tank was moved to another device with its rejoin link. Open the link here to move it back.",
                 keep))
+
+    def _on_delete(self, game_id: str, reason: str) -> None:
+        if self._loop is not None:
+            self._loop.call_soon_threadsafe(self.spawn, self.drop_game(game_id, reason))
 
     def _changed(self, game_id: str, entries: list[game.LogEntry]) -> None:
         self.wake.set()  # e.g. a game just started: the next due tick moved earlier
