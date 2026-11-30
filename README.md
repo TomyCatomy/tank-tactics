@@ -94,6 +94,8 @@ is validated on startup.
 | `ACTION_RATE_PER_SECOND` | `5` | Per-player action rate limit |
 | `CHAT_RATE_PER_10S` | `20` | Per-player chat rate limit |
 | `SCHEDULER_MAX_SLEEP` | `5` | Max seconds between scheduler checks |
+| `LOBBY_MAX_AGE_DAYS` | `14` | Lobbies that haven't started this many days after they were created are deleted; `0` keeps them |
+| `IDLE_GAME_MAX_CYCLES` | `100` | Started games where no one has acted in this many AP ticks are deleted; `0` keeps them |
 | `MAX_MESSAGE_LENGTH` | `1000` | Chat message length limit |
 | `GOOGLE_CLIENT_ID` | unset | OAuth client ID for the optional "Sign in with Google"; unset turns it off |
 | `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` | unset | Discord app for the lobby's "Connect to Discord" button; off unless both are set |
