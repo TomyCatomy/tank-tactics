@@ -1,5 +1,8 @@
 // Tiny DOM helpers. Never use innerHTML with user data: build nodes with h() / sv().
 
+import { initials } from './format.js';
+import { icon } from './icons.js';
+
 export const $ = (sel, root = document) => root.querySelector(sel);
 
 const SVGNS = 'http://www.w3.org/2000/svg';
@@ -75,10 +78,31 @@ export const messageCard = (title, text, { back = 'Back', narrow = false } = {})
   h('div', { class: narrow ? 'card stack' : 'card', style: narrow ? { maxWidth: '520px', margin: '0 auto' } : null },
     h('h2', {}, title), typeof text === 'string' ? h('p', { class: 'muted' }, text) : text, h('a', { href: '#/' }, back));
 
-/** A row of tab buttons; `tabs` is [[key, label], ...]. The chat tab gets an unread badge. */
-export const tabButtons = (tabs, active, onSelect, unread = 0) => tabs.map(([k, label]) => h('button', {
-  type: 'button', role: 'tab', 'aria-selected': String(active === k), onclick: () => onSelect(k),
-}, label, k === 'chat' && unread ? h('span', { class: 'count' }, String(unread)) : null));
+/**
+ * A row of tabs (`role=tab`, for a `role=tablist` parent); `tabs` is [[key, label], ...]. Each tab
+ * gets an icon, `<prefix>-tab-<key>` as id and controls `panelId(key)`; the chat tab gets an
+ * unread badge. Arrow keys, Home and End move between them (and select), as in any tab list.
+ */
+export function tabButtons(tabs, active, onSelect, unread = 0, { prefix = 'tab', panelId = () => null } = {}) {
+  const id = (k) => `${prefix}-tab-${k}`;
+  const select = (k) => { onSelect(k); document.getElementById(id(k))?.focus({ preventScroll: true }); };
+  const keys = tabs.map(([k]) => k);
+  const onkeydown = (e) => {
+    const i = keys.indexOf(e.currentTarget.dataset.tab), n = keys.length;
+    const to = { ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: n - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    select(keys[(to + n) % n]);
+  };
+  return tabs.map(([k, label]) => h('button', {
+    type: 'button', role: 'tab', id: id(k), 'data-tab': k, 'aria-selected': String(active === k),
+    'aria-controls': panelId(k), tabindex: active === k ? '0' : '-1', onclick: () => select(k), onkeydown,
+  }, icon(k), h('span', { class: 'tab-label' }, label),
+  k === 'chat' && unread ? h('span', { class: 'count', 'aria-label': `${unread} unread` }, String(unread)) : null));
+}
+
+/** A tank's colour chip with its initials, for lists of players. */
+export const tankChip = (p) => h('span', { class: 'dot sw', style: { background: p.color }, 'aria-hidden': 'true' }, initials(p.name));
 
 let tipCount = 0;
 /**

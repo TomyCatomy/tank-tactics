@@ -196,4 +196,10 @@ export function updateCountdowns() {
     const t = Number(el.dataset.until);
     el.textContent = t - now > 0 ? fmtDur(t - now) : 'any moment';
   }
+  for (const bar of document.querySelectorAll('.ap-bar[data-to]')) {
+    const from = Number(bar.dataset.from), to = Number(bar.dataset.to);
+    const done = Math.round(100 * Math.min(1, Math.max(0, (now - from) / (to - from))));
+    bar.style.setProperty('--done', `${done}%`);
+    bar.setAttribute('aria-valuenow', done);
+  }
 }

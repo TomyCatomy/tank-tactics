@@ -13,9 +13,9 @@ function buildMatch() {
   const n = G.nodes = {
     banner: h('div'),
     over: h('div'),
-    board: h('div', { class: 'board-wrap' }),
-    tabs: h('div', { class: 'tabs', role: 'tablist' }),
-    body: h('div', { class: 'tab-body' }),
+    board: h('div', { class: 'board-wrap', id: 'board' }),
+    tabs: h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Game panels' }),
+    body: h('div', { class: 'tab-body', id: 'game-panel', role: 'tabpanel', tabindex: '0' }),
     chat: chatPanel(),
     logFilter: h('select', { onchange: (e) => { G.logFilter = e.target.value; renderTab(); } }),
     logList: h('ul', { class: 'log' }),
@@ -64,7 +64,8 @@ function tabList() {
 export function renderTabs() {
   const tabs = tabList();
   if (!tabs.some(([k]) => k === G.tab)) G.tab = 'me';
-  G.nodes.tabs.replaceChildren(...tabButtons(tabs, G.tab, showTab, unreadTotal()));
+  G.nodes.tabs.replaceChildren(...tabButtons(tabs, G.tab, showTab, unreadTotal(), { prefix: 'game', panelId: () => 'game-panel' }));
+  G.nodes.body.setAttribute('aria-labelledby', `game-tab-${G.tab}`);
 }
 
 export function renderTab() {
@@ -78,10 +79,19 @@ export function renderTab() {
   updateCountdowns();
 }
 
+/** Phones: the tabs sit in a bar at the bottom of the screen, and their panel below the board. */
+const phoneMatch = window.matchMedia('(max-width: 899px)');
+
 export function showTab(tab) {
   G.tab = tab;
   renderTabs();
   renderTab();
+  // Bring the panel into view, or a tap on the bottom bar would seem to do nothing.
+  const panel = G.nodes.body, top = panel.getBoundingClientRect().top;
+  if (phoneMatch.matches && (top > innerHeight * 0.6 || top < 0)) {
+    const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    panel.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'auto' });
+  }
 }
 
 /** Open the DM channel with player `id` in the chat tab. */
