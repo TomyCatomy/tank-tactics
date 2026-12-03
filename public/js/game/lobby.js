@@ -8,7 +8,7 @@ import { route } from '../router.js';
 import { saved } from '../storage.js';
 import { forgetView } from '../views.js';
 import { rejoinBlock } from './rejoin.js';
-import { chatPanel, renderChat, scrollChatToEnd, unreadTotal } from './chat.js';
+import { chatPanel, phoneLobby, renderChat, scrollChatToEnd, unreadTotal } from './chat.js';
 import { colorButton } from './colors.js';
 import { G, me, post, postAndRefresh, refresh } from './session.js';
 import { render, switchSeat } from './view.js';
@@ -25,7 +25,7 @@ function buildLobby() {
     intro: h('p', { class: 'muted' }),
     seats: h('div'),
     chat: chatPanel(),
-    lobbyTabs: h('div', { class: 'tabs lobby-tabs', role: 'tablist' }),
+    lobbyTabs: h('div', { class: 'tabs lobby-tabs', role: 'tablist', 'aria-label': 'Lobby panels' }),
   };
   n.lobbyPanels = {
     overview: h('div', { class: 'card stack lobby-panel lobby-overview' },
@@ -38,6 +38,10 @@ function buildLobby() {
     chat: h('div', { class: 'card lobby-panel lobby-chat' }, h('h2', {}, 'Chat'), n.chat),
     settings: h('div', { class: 'card stack lobby-panel lobby-settings' }, h('h2', {}, 'Game settings'), n.discord, n.config),
   };
+  for (const [k, panel] of Object.entries(n.lobbyPanels)) {
+    panel.id = `lobby-panel-${k}`;
+    panel.setAttribute('aria-labelledby', `lobby-tab-${k}`);
+  }
   const p = n.lobbyPanels;
   $('#app').replaceChildren(h('div', { class: 'lobby' },
     n.lobbyTabs,
@@ -72,8 +76,12 @@ export function renderLobbyTabs() {
     renderChat(); // clears unread if the chat just came into view, and redraws these tabs
     if (k === 'chat') scrollChatToEnd();
   };
-  G.nodes.lobbyTabs.replaceChildren(...tabButtons(tabs, G.lobbyTab, select, unreadTotal()));
-  for (const [k, panel] of Object.entries(G.nodes.lobbyPanels)) panel.classList.toggle('active', G.lobbyTab === k);
+  G.nodes.lobbyTabs.replaceChildren(...tabButtons(tabs, G.lobbyTab, select, unreadTotal(), { prefix: 'lobby', panelId: (k) => `lobby-panel-${k}` }));
+  for (const [k, panel] of Object.entries(G.nodes.lobbyPanels)) {
+    panel.classList.toggle('active', G.lobbyTab === k);
+    // Phones show one panel at a time, as tab panels; wider screens show them all as plain cards.
+    if (phoneLobby.matches) panel.setAttribute('role', 'tabpanel'); else panel.removeAttribute('role');
+  }
 }
 
 function renderPlayers() {
