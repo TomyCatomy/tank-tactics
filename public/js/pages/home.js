@@ -2,7 +2,7 @@
 import { accountApi, authConfig, browserZone, serverDefaults } from '../api.js';
 import { claimSeat, forgetOtherAccountsSeats, linkSavedSeats, mountGoogleButton, signOut } from '../auth.js';
 import { configForm } from '../config-form.js';
-import { $, fill, h, nameEl } from '../dom.js';
+import { $, fill, h, nameEl, sv } from '../dom.js';
 import { toast } from '../notify.js';
 import { account, prefs, saved } from '../storage.js';
 import { prefetchView } from '../views.js';
@@ -30,7 +30,7 @@ export async function renderHome() {
   // The games saved here show at once; the account's other seats are added when they arrive.
   const games = h('div', { class: 'home-games-slot' }, myGamesCard([], user));
   const home = h('div', { class: 'home' },
-    h('section', { class: 'hero' }, h('h1', {}, 'Tank Tactics'),
+    h('section', { class: 'hero' }, h('h1', {}, 'Tank Tactics'), heroArt(),
       h('p', {}, 'Everyone gets one tank and one action point a day. Spend AP to move, shoot, upgrade range or gift it to a friend. Make alliances. Break them. Last tank standing wins.')),
     signInOn ? accountCard(user, gButton) : null,
     games,
@@ -53,6 +53,21 @@ export async function renderHome() {
     }
     if (listed.status === 'fulfilled' && home.isConnected) fill(games, myGamesCard(listed.value, user));
   }
+}
+
+/** A toy tank on a tile of the board, for the start page. Decorative. */
+function heroArt() {
+  const ink = '#1b1b1b', line = { stroke: ink, 'stroke-width': 4 };
+  return sv('svg', { class: 'hero-art', viewBox: '0 0 124 92', 'aria-hidden': 'true', focusable: 'false' },
+    sv('rect', { x: 12, y: 66, width: 108, height: 22, rx: 10, fill: ink }),
+    sv('rect', { x: 6, y: 60, width: 108, height: 22, rx: 10, fill: '#86efac', ...line }),
+    sv('g', { class: 'bob' },
+      sv('path', { d: 'M68 26H106', stroke: ink, 'stroke-width': 10, 'stroke-linecap': 'round' }),
+      sv('path', { d: 'M70 26H104', stroke: '#fff', 'stroke-width': 3, 'stroke-linecap': 'round' }),
+      sv('rect', { x: 34, y: 12, width: 42, height: 28, rx: 10, fill: '#7dd3fc', ...line }),
+      sv('rect', { x: 14, y: 34, width: 84, height: 24, rx: 10, fill: '#fca5a5', ...line }),
+      sv('rect', { x: 10, y: 52, width: 92, height: 18, rx: 9, fill: ink }),
+      [22, 38, 54, 70, 86].map((cx) => sv('circle', { cx, cy: 61, r: 4, fill: '#fde047' }))));
 }
 
 /** Games worth opening instantly: the most recent few on this device that aren't over. */

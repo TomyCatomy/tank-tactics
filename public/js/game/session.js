@@ -188,12 +188,19 @@ function onState(st, offset) {
   render();
 }
 
-/** Refresh every `data-until` countdown (epoch seconds, in server time). */
+/** Refresh every `data-until` countdown and `data-progress-to` bar (epoch seconds, in server time). */
 export function updateCountdowns() {
   if (!G?.state) return;
   const now = Date.now() / 1000 + G.offset;
   for (const el of document.querySelectorAll('[data-until]')) {
     const t = Number(el.dataset.until);
     el.textContent = t - now > 0 ? fmtDur(t - now) : 'any moment';
+  }
+  // Progress bars between two times (data-progress-from, data-progress-to): how much of the wait has gone by.
+  for (const el of document.querySelectorAll('[data-progress-to]')) {
+    const from = Number(el.dataset.progressFrom), to = Number(el.dataset.progressTo);
+    const pct = Math.round(Math.min(1, Math.max(0, (now - from) / Math.max(1, to - from))) * 100);
+    el.setAttribute('aria-valuenow', String(pct));
+    el.firstElementChild?.style.setProperty('width', `${pct}%`);
   }
 }

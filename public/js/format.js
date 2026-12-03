@@ -30,6 +30,17 @@ export const dayOrdinal = (d) => `${d}${(d % 100 >= 11 && d % 100 <= 13) ? 'th' 
  */
 export const isolate = (name) => `⁨${name}⁩`;
 
+/** The text colour (dark ink or white) that reads best on background `hex` (#rgb or #rrggbb). */
+export function inkOn(hex) {
+  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex || '');
+  if (!m) return '#1b1b1b';
+  const v = m[1].length === 3 ? [...m[1]].map((c) => c + c) : m[1].match(/../g);
+  const lin = v.map((c) => { const x = parseInt(c, 16) / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
+  const lum = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+  // Contrast with #1b1b1b (luminance ~0.011) against contrast with white.
+  return (lum + 0.05) / 0.061 >= 1.05 / (lum + 0.05) ? '#1b1b1b' : '#fff';
+}
+
 export const initials = (name) => name.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase() || '?';
 
 /** Whether b is one move from a: up, down, left or right (no diagonals), like the server. */

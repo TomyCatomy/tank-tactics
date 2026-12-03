@@ -14,8 +14,8 @@ function buildMatch() {
     banner: h('div'),
     over: h('div'),
     board: h('div', { class: 'board-wrap' }),
-    tabs: h('div', { class: 'tabs', role: 'tablist' }),
-    body: h('div', { class: 'tab-body' }),
+    tabs: h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Panels' }),
+    body: h('div', { class: 'tab-body', id: 'tab-panel', role: 'tabpanel', tabindex: '0' }),
     chat: chatPanel(),
     logFilter: h('select', { onchange: (e) => { G.logFilter = e.target.value; renderTab(); } }),
     logList: h('ul', { class: 'log' }),
@@ -42,7 +42,7 @@ function renderBanner() {
   const st = G.state, my = me();
   let banner = null;
   if (!my) {
-    banner = h('div', { class: 'banner' }, 'You are watching this game.');
+    banner = h('div', { class: 'banner watch' }, 'You are watching this game.');
   } else if (st.game.status === 'active' && !my.alive) {
     banner = h('div', { class: 'banner dead' },
       h('b', {}, 'Your tank was destroyed. '),
@@ -64,7 +64,8 @@ function tabList() {
 export function renderTabs() {
   const tabs = tabList();
   if (!tabs.some(([k]) => k === G.tab)) G.tab = 'me';
-  G.nodes.tabs.replaceChildren(...tabButtons(tabs, G.tab, showTab, unreadTotal()));
+  G.nodes.tabs.replaceChildren(...tabButtons(tabs, G.tab, showTab, unreadTotal(), 'tab-panel'));
+  G.nodes.body.setAttribute('aria-labelledby', `tab-${G.tab}`);
 }
 
 export function renderTab() {
@@ -78,10 +79,16 @@ export function renderTab() {
   updateCountdowns();
 }
 
+/** Phones and narrow windows: the panels sit under the board, and their tabs in a bar along the bottom. */
+const stacked = window.matchMedia('(max-width: 899px)');
+
 export function showTab(tab) {
   G.tab = tab;
   renderTabs();
   renderTab();
+  // Picking a tab in the bottom bar while looking at the board brings its panel up, as an app's tab bar would.
+  const side = G.nodes.body.parentNode;
+  if (stacked.matches && side.getBoundingClientRect().top > innerHeight / 2) side.scrollIntoView({ block: 'start' });
 }
 
 /** Open the DM channel with player `id` in the chat tab. */

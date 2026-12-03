@@ -3,14 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <meta name="theme-color" content="#14181d">
+  <meta name="theme-color" content="#ffd9a0">
   <title>Tank Tactics</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='4' y='14' width='24' height='12' rx='3' fill='%2384cc16'/><rect x='10' y='8' width='12' height='8' rx='2' fill='%2365a30d'/><rect x='20' y='10' width='10' height='3' fill='%2365a30d'/></svg>">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M20 12h10' stroke='%231b1b1b' stroke-width='3.5' stroke-linecap='round'/><rect x='8' y='7' width='13' height='9' rx='3' fill='%237dd3fc' stroke='%231b1b1b' stroke-width='2.5'/><rect x='3' y='14' width='26' height='8' rx='3' fill='%23a3e635' stroke='%231b1b1b' stroke-width='2.5'/><rect x='2' y='21' width='28' height='8' rx='4' fill='%231b1b1b'/></svg>">
+  <link rel="preload" href="/static/vendor/fonts/nunito-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/static/vendor/fonts/lilita-one-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
   <header class="topbar">
-    <a href="#/" class="brand">Tank Tactics</a>
+    <a href="#/" class="brand"><svg class="brand-mark" viewBox="0 0 32 24" aria-hidden="true" focusable="false"><path d="M20 8h10" stroke="#1b1b1b" stroke-width="3.5" stroke-linecap="round"/><rect x="8" y="3" width="13" height="9" rx="3" fill="#7dd3fc" stroke="#1b1b1b" stroke-width="2.5"/><rect x="3" y="10" width="26" height="8" rx="3" fill="#fff" stroke="#1b1b1b" stroke-width="2.5"/><rect x="2" y="17" width="28" height="6.5" rx="3.25" fill="#1b1b1b"/><circle cx="8" cy="20.25" r="1.3" fill="#fff"/><circle cx="13.3" cy="20.25" r="1.3" fill="#fff"/><circle cx="18.7" cy="20.25" r="1.3" fill="#fff"/><circle cx="24" cy="20.25" r="1.3" fill="#fff"/></svg>Tank Tactics</a>
     <div id="topbar-game" class="topbar-game"></div>
     <div id="topbar-info" class="topbar-info"></div>
     <button id="rules-open" class="small" type="button" aria-haspopup="dialog">Rules</button>

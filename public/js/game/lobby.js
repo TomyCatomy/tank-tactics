@@ -2,7 +2,7 @@
 import { api, authConfig } from '../api.js';
 import { configForm } from '../config-form.js';
 import { $, dot, fill, h, helpTip, nameEl, tabButtons } from '../dom.js';
-import { isolate } from '../format.js';
+import { initials, isolate } from '../format.js';
 import { copyRow, toast } from '../notify.js';
 import { route } from '../router.js';
 import { saved } from '../storage.js';
@@ -84,7 +84,7 @@ function renderPlayers() {
   };
   fill(G.nodes.players, h('h2', {}, `Players (${st.players.length}/${st.game.config.players.maximum})`),
     h('ul', { class: 'plist' }, st.players.map((p) => h('li', {},
-      dot(p.color),
+      dot(p.color, initials(p.name)),
       h('span', { class: 'pname' }, nameEl(p.name), p.id === my?.id ? ' (you)' : '', p.is_host ? ' · host' : ''),
       p.id === my?.id ? colorButton() : null,
       p.id !== my?.id && mySeats.has(p.id) ? h('button', { class: 'small', onclick: () => switchSeat(p.id) }, 'Play as') : null,

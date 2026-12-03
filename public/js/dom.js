@@ -1,4 +1,6 @@
 // Tiny DOM helpers. Never use innerHTML with user data: build nodes with h() / sv().
+import { inkOn } from './format.js';
+import { icon } from './icons.js';
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -67,18 +69,38 @@ export function wholeNumberInput(attrs) {
 /** A player-chosen name, isolated (<bdi>) so a right-to-left name keeps its direction beside other text. */
 export const nameEl = (name) => h('bdi', {}, name);
 
-/** A colour dot for a player. */
-export const dot = (color) => h('span', { class: 'dot', style: { background: color } });
+/** A colour dot for a player; with `text` (their initials), a bigger chip that shows it in a readable ink. */
+export const dot = (color, text = null) => h('span', {
+  class: text ? 'dot chip-initials' : 'dot', style: { background: color, color: text ? inkOn(color) : null }, 'aria-hidden': text ? 'true' : null,
+}, text);
 
 /** A card with a heading, a paragraph (a string shows muted) and a link back to the start page. */
 export const messageCard = (title, text, { back = 'Back', narrow = false } = {}) =>
   h('div', { class: narrow ? 'card stack' : 'card', style: narrow ? { maxWidth: '520px', margin: '0 auto' } : null },
     h('h2', {}, title), typeof text === 'string' ? h('p', { class: 'muted' }, text) : text, h('a', { href: '#/' }, back));
 
-/** A row of tab buttons; `tabs` is [[key, label], ...]. The chat tab gets an unread badge. */
-export const tabButtons = (tabs, active, onSelect, unread = 0) => tabs.map(([k, label]) => h('button', {
-  type: 'button', role: 'tab', 'aria-selected': String(active === k), onclick: () => onSelect(k),
-}, label, k === 'chat' && unread ? h('span', { class: 'count' }, String(unread)) : null));
+/**
+ * A row of tab buttons; `tabs` is [[key, label], ...]. Each gets its icon (shown in the phone tab bars)
+ * and the chat tab an unread badge. `panel` is the id of the panel they control, if any. The arrow keys,
+ * Home and End move between the tabs (only the selected one is in the Tab order), as for any tab list.
+ */
+export function tabButtons(tabs, active, onSelect, unread = 0, panel = null) {
+  const keys = tabs.map(([k]) => k);
+  const onkeydown = (e) => {
+    const i = keys.indexOf(e.currentTarget.dataset.tab), n = keys.length;
+    const j = { ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: n - 1 }[e.key];
+    if (j === undefined) return;
+    e.preventDefault();
+    const list = e.currentTarget.parentNode, next = keys[(j + n) % n];
+    onSelect(next);
+    list.querySelector(`[data-tab="${next}"]`)?.focus();
+  };
+  return tabs.map(([k, label]) => h('button', {
+    type: 'button', role: 'tab', id: `tab-${k}`, 'data-tab': k, 'aria-selected': String(active === k),
+    'aria-controls': panel, tabindex: active === k ? '0' : '-1', onclick: () => onSelect(k), onkeydown,
+  }, icon(k), h('span', { class: 'tab-label' }, label),
+  k === 'chat' && unread ? h('span', { class: 'count', 'aria-label': `${unread} unread` }, String(unread)) : null));
+}
 
 let tipCount = 0;
 /**
