@@ -681,7 +681,7 @@ def test_phone_shows_title_and_fits_top_bar(server, browser, width, height):
             assert page.locator(".hero h1").is_visible()
         open_as(page, server, host)
         page.wait_for_selector(".lobby-overview.active")
-        assert page.locator(".topbar .brand").inner_text().strip() == "Tank Tactics"
+        assert page.locator(".topbar .brand").inner_text().strip().lower() == "tank tactics"  # shown in capitals
         assert page.evaluate("parseFloat(getComputedStyle(document.querySelector('.topbar .brand')).fontSize)") >= 12
         assert page.locator(".topbar").evaluate("el => el.scrollWidth <= el.clientWidth")
         rules = page.locator("#rules-open").bounding_box()

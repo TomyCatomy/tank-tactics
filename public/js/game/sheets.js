@@ -39,8 +39,8 @@ function giveHpBlocker(target) {
 }
 
 function actRow(label, cost, why, onclick, extra = null) {
-  return h('div', { class: 'act' },
-    h('div', {}, h('b', {}, label), ' ', h('span', { class: 'muted small' }, cost)),
+  return h('div', { class: why ? 'act off' : 'act' },
+    h('div', {}, h('b', {}, label), ' ', h('span', { class: 'cost' }, cost)),
     h('div', { class: 'row' }, extra, h('button', { class: label === 'Shoot' ? 'danger' : 'primary', disabled: !!why, onclick }, label)),
     why ? h('div', { class: 'why' }, why) : null);
 }

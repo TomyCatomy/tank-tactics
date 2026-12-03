@@ -1,5 +1,5 @@
 // The match screen (active or finished game): board on one side, tabs on the other.
-import { $, h, tabButtons } from '../dom.js';
+import { $, h, setTabs, tabButtons } from '../dom.js';
 import { renderBoard } from './board.js';
 import { chatPanel, renderChat, unreadTotal } from './chat.js';
 import { renderGameOver } from './game-over.js';
@@ -14,15 +14,16 @@ function buildMatch() {
     banner: h('div'),
     over: h('div'),
     board: h('div', { class: 'board-wrap' }),
-    tabs: h('div', { class: 'tabs', role: 'tablist' }),
-    body: h('div', { class: 'tab-body' }),
+    tabs: h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Panels' }),
+    body: h('div', { class: 'tab-body', id: 'game-panel', role: 'tabpanel' }),
     chat: chatPanel(),
     logFilter: h('select', { onchange: (e) => { G.logFilter = e.target.value; renderTab(); } }),
     logList: h('ul', { class: 'log' }),
   };
   const name = st.game.config.lobby_name; // fixed once the game starts
   $('#app').replaceChildren(h('div', { class: 'game' },
-    h('div', {}, name ? h('h2', { class: 'lobby-name', dir: 'auto' }, name) : null, n.over, n.banner, n.board),
+    h('section', { class: 'stage', 'aria-label': 'Battlefield' },
+      name ? h('h2', { class: 'lobby-name game-title', dir: 'auto' }, name) : null, n.over, n.banner, n.board),
     h('aside', { class: 'side' }, n.tabs, n.body)));
 }
 
@@ -64,7 +65,8 @@ function tabList() {
 export function renderTabs() {
   const tabs = tabList();
   if (!tabs.some(([k]) => k === G.tab)) G.tab = 'me';
-  G.nodes.tabs.replaceChildren(...tabButtons(tabs, G.tab, showTab, unreadTotal()));
+  setTabs(G.nodes.tabs, tabButtons(tabs, G.tab, showTab, unreadTotal(), { prefix: 'game-tab', controls: () => 'game-panel' }));
+  G.nodes.body.setAttribute('aria-labelledby', `game-tab-${G.tab}`);
 }
 
 export function renderTab() {
@@ -78,10 +80,18 @@ export function renderTab() {
   updateCountdowns();
 }
 
+/** Must match the media query in style.css that pins the tabs to the bottom of the screen. */
+const phoneGame = window.matchMedia('(max-width: 899px) and (min-height: 501px)');
+
 export function showTab(tab) {
   G.tab = tab;
   renderTabs();
   renderTab();
+  // Phones: the panel is under the board, so bring its top into view when it's off screen.
+  const side = G.nodes.body.parentNode, top = side.getBoundingClientRect().top;
+  if (phoneGame.matches && (top > innerHeight * 0.6 || top < 0)) {
+    window.scrollTo(0, scrollY + top - (document.querySelector('.topbar')?.offsetHeight || 0) - 8);
+  }
 }
 
 /** Open the DM channel with player `id` in the chat tab. */

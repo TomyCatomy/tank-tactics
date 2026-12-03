@@ -75,10 +75,48 @@ export const messageCard = (title, text, { back = 'Back', narrow = false } = {})
   h('div', { class: narrow ? 'card stack' : 'card', style: narrow ? { maxWidth: '520px', margin: '0 auto' } : null },
     h('h2', {}, title), typeof text === 'string' ? h('p', { class: 'muted' }, text) : text, h('a', { href: '#/' }, back));
 
-/** A row of tab buttons; `tabs` is [[key, label], ...]. The chat tab gets an unread badge. */
-export const tabButtons = (tabs, active, onSelect, unread = 0) => tabs.map(([k, label]) => h('button', {
-  type: 'button', role: 'tab', 'aria-selected': String(active === k), onclick: () => onSelect(k),
-}, label, k === 'chat' && unread ? h('span', { class: 'count' }, String(unread)) : null));
+// Tab icons: line drawings on a 24-unit grid, in the tab's text colour.
+const TAB_ICONS = {
+  me: 'M12 3v4M12 17v4M3 12h4M17 12h4M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8Z',
+  players: 'M9 11a3 3 0 1 0 0-6a3 3 0 1 0 0 6ZM3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 11a3 3 0 1 0 0-6M18 14c1.8.8 3 2.7 3 6',
+  log: 'M4 6h2M9 6h11M4 12h2M9 12h11M4 18h2M9 18h11',
+  chat: 'M4 5h16v11H10l-5 4v-4H4Z',
+  jury: 'M12 4v16M8 20h8M5 7h14M7 7l-3 7a3 3 0 0 0 6 0ZM17 7l-3 7a3 3 0 0 0 6 0Z',
+  overview: 'M6 21V4M6 4h11l-2 4l2 4H6',
+  settings: 'M4 7h10M18 7h2M4 17h4M12 17h8M14 5v4M8 15v4',
+};
+const tabIcon = (k) => sv('svg', { class: 'tab-icon', viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false' },
+  sv('path', { d: TAB_ICONS[k] }));
+
+/** Replace `list`'s tabs with `tabs`, keeping the keyboard focus on the same tab. */
+export function setTabs(list, tabs) {
+  const focused = list.contains(document.activeElement) ? document.activeElement.id : null;
+  list.replaceChildren(...tabs);
+  if (focused) document.getElementById(focused)?.focus();
+}
+
+/**
+ * A row of tabs (`role=tab`, roving tabindex, arrow keys move between them); `tabs` is [[key, label], ...].
+ * Each tab is `${prefix}-${key}` and controls the panel `controls(key)`. The chat tab gets an unread badge.
+ */
+export function tabButtons(tabs, active, onSelect, unread = 0, { prefix = 'tab', controls = (k) => `${prefix}-panel-${k}` } = {}) {
+  const keys = tabs.map(([k]) => k);
+  const onkeydown = (e) => {
+    const i = keys.indexOf(e.currentTarget.dataset.tab);
+    const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: keys.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    const k = keys[(to + keys.length) % keys.length];
+    onSelect(k);
+    document.getElementById(`${prefix}-${k}`)?.focus(); // the tabs were redrawn
+  };
+  return tabs.map(([k, label]) => h('button', {
+    type: 'button', role: 'tab', id: `${prefix}-${k}`, 'data-tab': k, 'aria-controls': controls(k),
+    'aria-selected': String(active === k), tabindex: active === k ? 0 : -1, onclick: () => onSelect(k), onkeydown,
+  }, TAB_ICONS[k] ? tabIcon(k) : null,
+  h('span', { class: 'tab-label' }, label),
+  k === 'chat' && unread ? h('span', { class: 'count', 'aria-label': `${unread} unread` }, String(unread)) : null));
+}
 
 let tipCount = 0;
 /**

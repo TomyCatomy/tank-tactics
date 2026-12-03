@@ -1,6 +1,6 @@
 // The SVG board. Tap a tank to open its action sheet, or a free tile next to yours to move.
 import { h, sv } from '../dom.js';
-import { adjacent, initials, isolate, neighbours } from '../format.js';
+import { adjacent, initials, neighbours } from '../format.js';
 import { G, byId, me } from './session.js';
 import { openMoveSheet, openSelfSheet, openTargetSheet } from './sheets.js';
 
@@ -32,31 +32,53 @@ function onTileTap(x, y) {
 /** Live state, or a replay frame while the replay slider is away from the end. */
 const boardModel = () => G.replay?.frame || { size: G.state.game.board_size, players: G.state.players };
 
-const ring = (p, cls) => sv('rect', { class: cls, x: p.x + 0.06, y: p.y + 0.06, width: 0.88, height: 0.88, rx: 0.12 });
+/** An octagon (the other tanks' hull) centred on (cx, cy) with half-width r. */
+function octagon(cx, cy, r) {
+  const k = r * 0.42;
+  return [[-k, -r], [k, -r], [r, -k], [r, k], [k, r], [-k, r], [-r, k], [-r, -k]].map(([dx, dy]) => `${cx + dx},${cy + dy}`).join(' ');
+}
 
-function tankShape(p, { maxHp, isMine, isSelected }) {
-  const cx = p.x + 0.5;
+/** Corner brackets around a tile: the target lock on a selected tank. */
+function brackets(p) {
+  const a = 0.05, b = 0.95, l = 0.22, x = p.x, y = p.y;
+  return sv('path', {
+    class: 'sel-ring',
+    d: `M${x + a} ${y + a + l}V${y + a}H${x + a + l}M${x + b - l} ${y + a}H${x + b}V${y + a + l}`
+      + `M${x + b} ${y + b - l}V${y + b}H${x + b - l}M${x + a + l} ${y + b}H${x + a}V${y + b - l}`,
+  });
+}
+
+/** What a tank's button says to a screen reader: the numbers the board only shows as marks. */
+const tankLabel = (p, maxHp, isMine) => `${p.name}${isMine ? ' (you)' : ''}, ${p.hp} of ${Math.max(p.hp, maxHp)} HP, `
+  + `range ${p.action_range}${p.ap !== undefined ? `, ${p.ap} AP` : ''}, at ${p.x},${p.y}`;
+
+function tankShape(p, { maxHp, isMine, isSelected, live }) {
+  const cx = p.x + 0.5, cy = p.y + 0.47;
   if (!p.alive) {
-    return sv('g', { class: 'tank' }, sv('path', {
-      class: 'wreck', d: `M${p.x + 0.25} ${p.y + 0.25}L${p.x + 0.75} ${p.y + 0.75}M${p.x + 0.75} ${p.y + 0.25}L${p.x + 0.25} ${p.y + 0.75}`,
+    return sv('g', { class: 'tank dead' }, sv('path', {
+      class: 'wreck', d: `M${p.x + 0.28} ${p.y + 0.28}L${p.x + 0.72} ${p.y + 0.72}M${p.x + 0.72} ${p.y + 0.28}L${p.x + 0.28} ${p.y + 0.72}`,
     }));
   }
-  const tag = (x, text, anchor, y = p.y + 0.14) => sv('text', { class: 'ap-tag', x, y, 'text-anchor': anchor }, text);
-  // HP pips (at most 10; above that the number shows underneath).
-  const pips = Math.max(p.hp, maxHp), shown = Math.min(pips, 10), w = Math.min(0.14, 0.7 / pips);
-  const pipRects = Array.from({ length: shown }, (_, i) => sv('rect', {
-    class: i < p.hp ? 'hp-pip' : 'hp-pip empty', x: cx - (shown * w) / 2 + i * w + 0.01, y: p.y + 0.72, width: w - 0.02, height: 0.1, rx: 0.02,
+  // HP pips (at most 10; above that the number shows underneath). Lost HP shows as empty rings.
+  const pips = Math.max(p.hp, maxHp), shown = Math.min(pips, 10), step = Math.min(0.13, 0.76 / shown), r = Math.min(0.045, step * 0.36);
+  const pipDots = Array.from({ length: shown }, (_, i) => sv('circle', {
+    class: i < p.hp ? 'hp-pip' : 'hp-pip empty', cx: cx - ((shown - 1) * step) / 2 + i * step, cy: p.y + 0.86, r,
   }));
-  return sv('g', { class: 'tank' },
-    sv('title', {}, `${isolate(p.name)}: ${p.hp} HP, range ${p.action_range}${p.ap !== undefined ? `, ${p.ap} AP` : ''}`),
-    sv('rect', { x: p.x + 0.14, y: p.y + 0.16, width: 0.72, height: 0.5, rx: 0.12, fill: p.color }),
-    sv('text', { class: 'tank-label', x: cx, y: p.y + 0.52, 'text-anchor': 'middle' }, initials(p.name)),
-    pipRects,
-    p.hp > 10 ? tag(cx, `${p.hp}♥`, 'middle', p.y + 0.95) : null,
-    tag(p.x + 0.1, `R${p.action_range}`),
-    p.ap !== undefined ? tag(p.x + 0.9, `${p.ap}⚡`, 'end') : null,
-    isMine ? ring(p, 'me-ring') : null,
-    isSelected ? ring(p, 'sel-ring') : null);
+  const hull = isMine
+    ? sv('rect', { class: 'tank-body', x: cx - 0.23, y: cy - 0.23, width: 0.46, height: 0.46, fill: p.color })
+    : sv('polygon', { class: 'tank-body', points: octagon(cx, cy, 0.25), fill: p.color });
+  const label = `R${p.action_range}${p.ap !== undefined ? `·⚡${p.ap}` : ''}`;
+  const g = sv('g', live ? { class: isMine ? 'tank me' : 'tank', role: 'button', tabindex: 0, 'data-key': `tank-${p.id}`, 'aria-label': tankLabel(p, maxHp, isMine) } : { class: 'tank' },
+    sv('title', {}, tankLabel(p, maxHp, isMine)),
+    isMine ? sv('rect', { class: 'me-ring', x: cx - 0.31, y: cy - 0.31, width: 0.62, height: 0.62 }) : null,
+    hull,
+    sv('text', { class: 'tank-label', x: cx, y: cy + 0.1, 'text-anchor': 'middle' }, initials(p.name)),
+    pipDots,
+    p.hp > 10 ? sv('text', { class: 'ap-tag hp-tag', x: cx, y: p.y + 0.99, 'text-anchor': 'middle' }, `${p.hp}♥`) : null,
+    sv('text', { class: 'ap-tag', x: cx, y: p.y + 0.12, 'text-anchor': 'middle' }, label),
+    isSelected ? brackets(p) : null);
+  if (live) g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectPlayer(p); } });
+  return g;
 }
 
 export function renderBoard() {
@@ -65,12 +87,12 @@ export function renderBoard() {
   const onBoard = players.filter((p) => blocksTile(p, config));
   const sel = live ? (byId(G.selected) || (my?.alive ? my : null)) : null;
 
-  const svg = sv('svg', { class: 'board', viewBox: `-0.6 -0.6 ${N + 0.7} ${N + 0.7}`, role: 'img', 'aria-label': `Board ${N} by ${N}` });
+  const svg = sv('svg', { class: 'board', id: 'board', viewBox: `-0.6 -0.6 ${N + 0.7} ${N + 0.7}`, role: 'group', 'aria-label': `Board, ${N} by ${N}` });
   const tiles = sv('g', { class: 'tiles' }), hl = sv('g', { class: 'hl' }), tanks = sv('g', { class: 'tanks' }), hits = sv('g', { class: 'hits' });
 
   for (let y = 0; y < N; y++) {
     for (let x = 0; x < N; x++) {
-      tiles.append(sv('rect', { class: (x + y) % 2 ? 'tile alt' : 'tile', x: x + 0.03, y: y + 0.03, width: 0.94, height: 0.94, rx: 0.08 }));
+      tiles.append(sv('rect', { class: (x + y) % 2 ? 'tile alt' : 'tile', x: x + 0.02, y: y + 0.02, width: 0.96, height: 0.96 }));
     }
   }
   for (let i = 0; i < N; i++) {
@@ -89,7 +111,12 @@ export function renderBoard() {
     }
     if (mine && st.game.status === 'active') {
       for (const { x, y } of freeNeighbours(sel, players, N, config)) {
-        hl.append(sv('rect', { class: 'move-target', x: x + 0.12, y: y + 0.12, width: 0.76, height: 0.76, rx: 0.12 }));
+        const target = sv('rect', {
+          class: 'move-target', x: x + 0.06, y: y + 0.06, width: 0.88, height: 0.88,
+          role: 'button', tabindex: 0, 'data-key': `move-${x}-${y}`, 'aria-label': `Move to ${x},${y} for 1 AP`,
+        });
+        target.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openMoveSheet(x, y); } });
+        hl.append(target);
       }
     }
   }
@@ -99,6 +126,7 @@ export function renderBoard() {
       maxHp: config.start.hp,
       isMine: live && p.id === my?.id,
       isSelected: live && sel && p.id === sel.id && p.id !== my?.id,
+      live,
     }));
   }
 
@@ -115,11 +143,14 @@ export function renderBoard() {
   }
   svg.append(tiles, hl, tanks, hits);
 
-  const swatch = (style) => h('i', { style });
+  const swatch = (cls) => h('i', { class: cls, 'aria-hidden': 'true' });
   const legend = h('div', { class: 'board-legend' },
-    h('span', {}, swatch({ background: 'var(--range)', outline: '1px solid var(--accent)' }), 'your range'),
-    h('span', {}, swatch({ background: 'var(--move)' }), 'tap to move (1 AP)'),
-    h('span', {}, swatch({ background: 'var(--range-other)' }), 'selected tank’s range'),
-    h('span', {}, 'R = range · ⚡ = AP · red pips = HP'));
+    h('span', {}, swatch('key-range'), 'Your range'),
+    h('span', {}, swatch('key-move'), 'Tap to move (1 AP)'),
+    h('span', {}, swatch('key-other'), 'Selected tank’s range'),
+    h('span', { class: 'key-marks' }, 'R range · ⚡ AP · pips HP'));
+  // Keep the keyboard focus on the same tank or tile across redraws.
+  const focused = G.nodes.board.contains(document.activeElement) ? document.activeElement.dataset?.key : null;
   G.nodes.board.replaceChildren(svg, legend);
+  if (focused) svg.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus();
 }

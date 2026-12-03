@@ -25,6 +25,10 @@ rulesModal.addEventListener('click', (e) => {
   pressedBackdrop = false;
 });
 
+// ----- "Skip to the board" (a button: a #fragment link would change the route): the first tank or tile you
+// can focus on the board, else the page's content.
+$('#skip-link').addEventListener('click', () => ($('#board [tabindex]') || $('#app')).focus());
+
 // ----- Chat visibility: coming back to the tab, or rotating / resizing into the lobby's
 // side-by-side layout, can bring the chat into view (and clear its unread count).
 document.addEventListener('visibilitychange', () => {
