@@ -3,26 +3,31 @@ import { accountApi, api, authConfig } from '../api.js';
 import { claimSeat, mountGoogleButton } from '../auth.js';
 import { $, h, messageCard, nameEl } from '../dom.js';
 import { toast } from '../notify.js';
-import { route } from '../router.js';
+import { currentNav, route, stillOn } from '../router.js';
 import { account, saved } from '../storage.js';
 import { friendlyWarning, nameInput, spinner } from './shared.js';
 
 export async function renderJoin(gid) {
+  const nav = currentNav();
   const app = $('#app');
   if (saved.get(gid)?.token) { location.hash = `#/g/${gid}`; return; }
   app.replaceChildren(spinner());
   const { google_client_id: clientId } = await authConfig();
+  if (!stillOn(nav)) return;
   // Signed in and already seated in this game (e.g. from another device): just open it.
   if (account.token() && clientId) {
-    try { await claimSeat(gid); location.hash = `#/g/${gid}`; return; } catch { /* not seated here */ }
+    try { await claimSeat(gid); if (stillOn(nav)) location.hash = `#/g/${gid}`; return; } catch { /* not seated here */ }
   }
+  if (!stillOn(nav)) return;
   let info;
   try {
     info = await api('GET', `/api/games/${encodeURIComponent(gid)}`);
   } catch (e) {
+    if (!stillOn(nav)) return;
     app.replaceChildren(messageCard('Game not found', h('p', {}, e.message)));
     return;
   }
+  if (!stillOn(nav)) return;
   if (info.status === 'closed') {
     app.replaceChildren(messageCard('This lobby was closed', 'The host cancelled this game before it started.'));
     return;

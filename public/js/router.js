@@ -8,8 +8,15 @@ import { renderHome } from './pages/home.js';
 import { renderJoin } from './pages/join.js';
 import { saved } from './storage.js';
 
+let nav = 0;
+/** Which navigation is current: take it before an `await`, and check it with `stillOn` after. */
+export const currentNav = () => nav;
+/** Whether no other page has been opened since `n` was taken. */
+export const stillOn = (n) => n === nav;
+
 /** Render the page for the current URL from scratch (also used to re-render after a change). */
 export function route() {
+  nav++;
   stopGame();
   closeSheet();
   $('#topbar-info').replaceChildren();
@@ -36,12 +43,15 @@ export function route() {
  * reset link, the network) opens the game anyway, which then says what is wrong.
  */
 async function openRejoinLink(gid, token) {
+  const n = nav;
   $('#app').replaceChildren(h('div', { class: 'spinner' }, 'Connecting…'));
   try {
     await api('POST', `/api/games/${encodeURIComponent(gid)}/take`, undefined, token);
   } catch (e) {
+    if (n !== nav) return;
     if (e.code === 'google_account_required') { $('#app').replaceChildren(googleSeatCard()); return; }
   }
+  if (n !== nav) return;
   if (!saved.seats(gid).some((s) => s.token === token)) saved.set(gid, { token });
   return startGame(gid);
 }
