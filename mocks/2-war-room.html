@@ -1,0 +1,120 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#2b2418"><title>Tank Tactics — War Room</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,800&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0}ul{list-style:none;padding:0}
+button,input{font:inherit;color:inherit}button{cursor:pointer;background:none;border:0;padding:0}
+body{background:var(--bg);color:var(--fg);font:15px/1.45 var(--font);min-height:100vh;-webkit-font-smoothing:antialiased}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.skip{position:absolute;left:8px;top:-60px;padding:10px 14px;background:var(--accent);color:var(--accent-fg);z-index:20}.skip:focus{top:8px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+/* top bar */
+.topbar{display:flex;align-items:center;gap:12px;padding:12px 24px;position:sticky;top:0;z-index:10}
+.topbar .sp{flex:1}.brand{text-decoration:none;color:inherit;white-space:nowrap}
+.chips{display:flex;gap:8px}.chip{white-space:nowrap}.code,.rules{min-height:40px;white-space:nowrap}
+/* layout: board first, panel beside it */
+.game{display:grid;grid-template-columns:minmax(0,720px) 380px;gap:32px;justify-content:center;padding:24px 24px 48px}
+.side{align-self:start;position:sticky;top:88px}
+h1{margin-bottom:16px;line-height:1.1}
+/* board */
+.board{display:grid;grid-template-columns:20px repeat(12,1fr);gap:var(--gap,2px);width:100%}
+.ax{display:grid;place-items:center;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.c{position:relative;aspect-ratio:1;display:grid;place-items:center;background:var(--cell);border-radius:var(--cell-r,3px)}
+.c.odd{background:var(--cell-odd,var(--cell))}.c.rng{background:var(--rng)}.c.mv{background:var(--mv);box-shadow:inset 0 0 0 2px var(--mv-line)}
+.hit{position:absolute;inset:0;border-radius:inherit}.hit:hover{background:var(--mv-line);opacity:.25}
+.tank{display:grid;justify-items:center;gap:2px;line-height:1;position:relative;z-index:1}
+.tank b{display:grid;place-items:center;width:var(--t,30px);height:var(--t,30px);background:var(--c)}
+.tank em{font-style:normal;font-size:10px;font-weight:700;white-space:nowrap;padding:0 3px;border-radius:3px;background:var(--label-bg);color:var(--label-fg)}
+.tank em{position:relative;z-index:2}.tank.me{gap:6px}.tank u{display:flex;gap:2px;text-decoration:none}.tank s{width:6px;height:6px;border-radius:50%;background:var(--hp)}.tank s.lost{background:transparent;box-shadow:inset 0 0 0 1.5px var(--hp)}
+.tank:hover b{transform:translateY(-1px)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:14px;font-size:12px;color:var(--muted)}.legend span{display:flex;align-items:center;gap:6px}
+.legend i{width:12px;height:12px;border-radius:3px}.k1{background:var(--rng);box-shadow:inset 0 0 0 1px var(--muted)}.k2{background:var(--mv);box-shadow:inset 0 0 0 2px var(--mv-line)}.k3{background:var(--sel,var(--cell));box-shadow:inset 0 0 0 1px var(--muted)}
+/* side panel */
+.tabs{display:flex}.tabs [role=tab]{flex:1;position:relative;min-height:44px;display:flex;align-items:center;justify-content:center;gap:6px;color:var(--muted)}
+.tabs [aria-selected=true]{color:var(--fg)}.ico{display:none}
+.badge{min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--danger);color:#fff;font-size:11px;font-weight:700;display:grid;place-items:center}
+.panel{display:none;padding:20px}.panel.on{display:block}
+.who{display:flex;align-items:center;gap:10px;margin-bottom:16px}.who h2{flex:1;font-size:22px}.dot{width:10px;height:10px;border-radius:50%;background:#e11d48;flex:none}
+.ghost{min-height:40px;padding:0 14px;font-size:13px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.stats div{display:grid;justify-items:center;padding:12px 4px}
+.stats b{font-size:32px;line-height:1.1;font-variant-numeric:tabular-nums}.stats span{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.next{margin:12px 0 20px}.next p:first-child{font-weight:600}.next b{color:var(--accent-text,var(--accent));font-variant-numeric:tabular-nums}
+.bar{height:6px;border-radius:3px;background:var(--line);margin:8px 0 6px;overflow:hidden}.bar i{display:block;height:100%;background:var(--accent)}
+.muted{color:var(--muted);font-size:13px}.help{margin:16px 0 12px}
+.sub{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin-bottom:6px}
+.act{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)}
+.an{font-weight:600}.act small{display:block;font-size:13px;color:var(--muted)}.act.off .an{color:var(--muted)}
+.cost{display:flex;gap:10px;align-items:center;flex:none}.pill{font-size:12px;font-weight:700;padding:3px 8px;border-radius:99px;background:var(--pill-bg);color:var(--pill-fg)}.act.off .pill{opacity:.7}
+.go{min-height:40px;padding:0 16px;font-weight:700;background:var(--accent);color:var(--accent-fg)}.go:disabled{background:var(--line);color:var(--muted);cursor:not-allowed;box-shadow:none}
+.rows li{display:flex;gap:10px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}.rows .meta{margin-left:auto;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
+.rows time{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;width:42px;flex:none}
+.sw{width:24px;height:24px;border-radius:6px;display:grid;place-items:center;font:700 12px/1 var(--font);font-style:normal;color:#111;flex:none}
+#chat input{width:100%;min-height:44px;margin-top:14px;padding:0 14px;background:var(--cell);border:1px solid var(--line);font-size:16px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+/* phones: board edge to edge, panels in a bottom tab bar */
+@media (max-width:720px){
+ .topbar{flex-wrap:wrap;padding:8px 12px;gap:8px 10px}.chips{order:5;width:100%;overflow-x:auto;scrollbar-width:none}
+ .brand{font-size:17px!important}.code small{display:none}.code,.rules{min-height:40px;font-size:13px}
+ .game{display:block;padding:12px 10px calc(84px + env(safe-area-inset-bottom))}
+ h1{font-size:22px!important;margin:0 4px 10px}
+ .board{grid-template-columns:14px repeat(12,1fr);--gap:1px;padding:6px!important}.ax{font-size:9px}
+ .tank em{display:none}.tank{--t:21px}.tank b{font-size:12px!important;border-width:2px!important}.tank s{width:4px;height:4px}.tank u{gap:1px}
+ .legend{font-size:11px;gap:4px 12px;margin:10px 4px 0}.legend .key{display:none}
+ .side{position:static;margin-top:16px;backdrop-filter:none!important;transform:none!important}
+ .tabs{position:fixed;left:0;right:0;bottom:0;z-index:10;padding:6px 6px calc(6px + env(safe-area-inset-bottom))!important;gap:2px!important;margin:0!important;border:0!important;border-top:1px solid var(--line)!important;border-radius:0!important;background:var(--nav-bg)!important;box-shadow:0 -6px 20px rgba(0,0,0,.12)!important}
+ .tabs [role=tab]{flex-direction:column;gap:2px;min-height:54px;font-size:11px!important;padding:0!important;border-radius:12px}
+ .ico{display:block;font-size:20px;line-height:1}.badge{position:absolute;top:2px;left:calc(50% + 6px)}
+ .panel{padding:16px}.stats b{font-size:26px}
+}
+
+body{--bg:#d9cfb8;--fg:#2b2418;--muted:#5f5236;--line:#d6cab0;--accent:#b3341f;--accent-fg:#fff;--focus:#b3341f;--danger:#b3341f;
+ --cell:#efe5c8;--rng:#d4d9b4;--mv:#b9cf9e;--mv-line:#3c6e32;--hp:#b3341f;--label-bg:#fffaf0;--label-fg:#2b2418;
+ --pill-bg:#f3e0d6;--pill-fg:#8f2716;--nav-bg:#fffaf0;--sel:#c8d4e0;--cell-r:0;--gap:1px;--font:Inter,sans-serif;
+ background-image:radial-gradient(#c8bd9f 1px,transparent 1px);background-size:18px 18px}
+.topbar{background:#2b2418;color:#f0e6cc}
+.brand{font:italic 800 24px Fraunces,serif}
+.code{background:#f0e6cc;color:#2b2418;padding:0 12px}.code small{opacity:.75;letter-spacing:.15em;font-size:11px}.code code{font:600 14px 'IBM Plex Mono'}
+.chip{padding:3px 10px;border:1.5px solid #f0e6cc;font:600 11px 'IBM Plex Mono';text-transform:uppercase}.chip.bad{background:#b3341f;border-color:#b3341f}
+.rules{border:1.5px solid #f0e6cc;padding:0 16px}
+.game{grid-template-columns:360px minmax(0,720px)}.side{order:-1;background:#fffaf0;box-shadow:0 10px 30px rgba(60,45,10,.22)}
+h1{font:800 36px Fraunces,serif}h1:after{content:"";display:block;height:3px;width:72px;background:#b3341f;margin-top:8px}
+.board{background:#e6dbbb;padding:10px;box-shadow:0 12px 30px rgba(60,45,10,.28);border:1px solid #b9ab86}
+.ax{font-family:'IBM Plex Mono'}
+.tank b{border-radius:50%;color:#fff;font:800 14px Fraunces;border:2.5px solid #2b2418;box-shadow:2px 2px 0 rgba(43,36,24,.35)}
+.tank.me b{box-shadow:0 0 0 2px #efe5c8,0 0 0 4.5px #b3341f}.tank em{font-family:'IBM Plex Mono';font-weight:600;box-shadow:0 0 0 1px #c8bd9f}
+.tabs{background:#f5eedb;border-bottom:1px solid var(--line)}.tabs [role=tab]{font:600 15px Fraunces}.tabs [aria-selected=true]{box-shadow:inset 0 -3px 0 #b3341f;background:#fffaf0}
+.who h2{font:800 26px Fraunces}
+.ghost{border:1.5px solid #2b2418}
+.stats div{border:1.5px solid #2b2418;background:#f5eedb}.stats b{font:800 36px Fraunces}.stats span{font-family:'IBM Plex Mono'}
+.next p:first-child{font:italic 600 18px Fraunces}.pill{font-family:'IBM Plex Mono'}
+.go{background:#2b2418;color:#f0e6cc}#chat input{border:1.5px solid #2b2418;background:#fff}
+@media(max-width:720px){.side{box-shadow:0 4px 14px rgba(60,45,10,.18)}.tabs [role=tab]{font-size:11px!important}.tabs [aria-selected=true]{box-shadow:inset 0 3px 0 #b3341f}}
+</style></head><body class="2-war-room">
+<a class="skip" href="#board">Skip to the board</a>
+<header class="topbar"><a class="brand" href="#">Tank Tactics</a>
+<button class="code" aria-label="Copy game code wb6k6m"><small>GAME</small> <code>wb6k6m</code> <span aria-hidden="true">⧉</span></button>
+<span class="sp"></span>
+<ul class="chips" aria-label="Game status"><li class="chip">6 alive</li><li class="chip">Jury on</li><li class="chip bad">Debug ticks</li></ul>
+<button class="rules" aria-haspopup="dialog">Rules</button></header>
+<main class="game"><section class="stage" aria-labelledby="gname"><h1 id="gname">Friday Night War</h1>
+<div id="board"><div class="board" role="grid" aria-label="Board, 12 by 12"><span class="corner"></span><span class="ax">0</span><span class="ax">1</span><span class="ax">2</span><span class="ax">3</span><span class="ax">4</span><span class="ax">5</span><span class="ax">6</span><span class="ax">7</span><span class="ax">8</span><span class="ax">9</span><span class="ax">10</span><span class="ax">11</span><span class="ax">0</span><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><span class="ax">1</span><div class="c odd"></div><div class="c"></div><div class="c odd"><button class="tank" style="--c:#a855f7" aria-label="Eli, 3 of 3 HP, range 3, 0 AP, at 2,1"><em aria-hidden="true">R3·⚡0</em><b aria-hidden="true">E</b><u aria-hidden="true"><s class=""></s><s class=""></s><s class=""></s></u></button></div><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c rng"></div><div class="c odd"></div><div class="c"></div><div class="c odd"><button class="tank" style="--c:#22c55e" aria-label="Ada, 3 of 3 HP, range 3, 0 AP, at 10,1"><em aria-hidden="true">R3·⚡0</em><b aria-hidden="true">A</b><u aria-hidden="true"><s class=""></s><s class=""></s><s class=""></s></u></button></div><div class="c"></div><span class="ax">2</span><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd rng"></div><div class="c rng"></div><div class="c odd rng"></div><div class="c rng"></div><div class="c odd rng"></div><div class="c"></div><div class="c odd"></div><span class="ax">3</span><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c rng"></div><div class="c odd rng"></div><div class="c rng mv"><button class="hit" aria-label="Move to 7,3 for 1 AP"></button></div><div class="c odd rng"></div><div class="c rng"></div><div class="c odd"></div><div class="c"></div><span class="ax">4</span><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c rng"></div><div class="c odd rng"></div><div class="c rng mv"><button class="hit" aria-label="Move to 6,4 for 1 AP"></button></div><div class="c odd rng"><button class="tank me" style="--c:#e11d48" aria-label="Tom (you), 3 of 3 HP, range 3, 0 AP, at 7,4"><em aria-hidden="true">R3·⚡0</em><b aria-hidden="true">T</b><u aria-hidden="true"><s class=""></s><s class=""></s><s class=""></s></u></button></div><div class="c rng mv"><button class="hit" aria-label="Move to 8,4 for 1 AP"></button></div><div class="c odd rng"></div><div class="c rng"></div><div class="c odd"></div><span class="ax">5</span><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c rng"></div><div class="c odd rng"></div><div class="c rng mv"><button class="hit" aria-label="Move to 7,5 for 1 AP"></button></div><div class="c odd rng"></div><div class="c rng"></div><div class="c odd"></div><div class="c"><button class="tank" style="--c:#3b82f6" aria-label="Cy, 2 of 3 HP, range 3, 0 AP, at 11,5"><em aria-hidden="true">R3·⚡0</em><b aria-hidden="true">C</b><u aria-hidden="true"><s class=""></s><s class=""></s><s class="lost"></s></u></button></div><span class="ax">6</span><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd rng"></div><div class="c rng"></div><div class="c odd rng"></div><div class="c rng"></div><div class="c odd rng"></div><div class="c"></div><div class="c odd"></div><span class="ax">7</span><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c rng"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c"></div><span class="ax">8</span><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><span class="ax">9</span><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c"><button class="tank" style="--c:#f97316" aria-label="Dee, 3 of 3 HP, range 3, 0 AP, at 9,9"><em aria-hidden="true">R3·⚡0</em><b aria-hidden="true">D</b><u aria-hidden="true"><s class=""></s><s class=""></s><s class=""></s></u></button></div><div class="c odd"></div><div class="c"></div><span class="ax">10</span><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"><button class="tank" style="--c:#facc15" aria-label="Bo, 1 of 3 HP, range 3, 0 AP, at 3,10"><em aria-hidden="true">R3·⚡0</em><b aria-hidden="true">B</b><u aria-hidden="true"><s class=""></s><s class="lost"></s><s class="lost"></s></u></button></div><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><span class="ax">11</span><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c"></div><div class="c odd"></div><div class="c"></div></div></div>
+<p class="legend"><span><i class="k1"></i>Your range</span><span><i class="k2"></i>Tap to move (1 AP)</span><span><i class="k3"></i>Selected tank’s range</span><span class="key">R range · ⚡ AP · pips HP</span></p></section>
+<aside class="side"><nav class="tabs" role="tablist" aria-label="Panels"><button role="tab" id="tab-me" aria-controls="me" aria-selected="true"><span class="ico" aria-hidden="true">◉</span><span class="lbl">Me</span></button><button role="tab" id="tab-players" aria-controls="players" aria-selected="false"><span class="ico" aria-hidden="true">☰</span><span class="lbl">Players</span></button><button role="tab" id="tab-log" aria-controls="log" aria-selected="false"><span class="ico" aria-hidden="true">≡</span><span class="lbl">Log</span></button><button role="tab" id="tab-chat" aria-controls="chat" aria-selected="false"><span class="ico" aria-hidden="true">✉</span><span class="lbl">Chat</span><span class="badge" aria-label="2 unread">2</span></button><button role="tab" id="tab-jury" aria-controls="jury" aria-selected="false"><span class="ico" aria-hidden="true">⚖</span><span class="lbl">Jury</span></button></nav>
+<div class="panel on" id="me" role="tabpanel" aria-labelledby="tab-me">
+<div class="who"><span class="dot" aria-hidden="true"></span><h2>Tom</h2><button class="ghost">Enable notifications</button></div>
+<div class="stats"><div><b>3</b><span>HP</span></div><div class="apc"><b>0</b><span>AP</span></div><div><b>3</b><span>Range</span></div></div>
+<div class="next"><p>Next AP in <b>9s</b></p><div class="bar" role="progressbar" aria-label="Time to next AP" aria-valuenow="1" aria-valuemin="0" aria-valuemax="10"><i style="width:10%"></i></div>
+<p class="muted">Every 10 seconds (UTC) · debug fast ticks</p></div>
+<h3 class="sub">Actions</h3>
+<ul class="actions">
+<li class="act off" aria-disabled="true"><div><span class="an">Move</span><small>Tap a highlighted tile · need 1 more AP</small></div><span class="cost"><span class="pill">1 AP</span></span></li><li class="act off" aria-disabled="true"><div><span class="an">Shoot</span><small>Tap a tank in range · need 1 more AP</small></div><span class="cost"><span class="pill">1 AP</span></span></li><li class="act off" aria-disabled="true"><div><span class="an">Give AP</span><small>Tap a tank in range · you have no AP</small></div><span class="cost"><span class="pill">AP given</span></span></li><li class="act"><div><span class="an">Give HP</span><small>Tap a tank in range</small></div><span class="cost"><span class="pill">HP given</span></span></li><li class="act off" aria-disabled="true"><div><span class="an">Upgrade range</span><small>Range 3 → 4 · need 3 more AP</small></div><span class="cost"><span class="pill">3 AP</span><button class="go" disabled>Upgrade</button></span></li></ul>
+<p class="muted help">AP builds up over time; there are no turns. Spend it whenever you like. Everything, including AP and gifts, is public.</p>
+<button class="ghost">Copy your rejoin link</button></div>
+<div class="panel" id="players" role="tabpanel" aria-labelledby="tab-players"><ul class="rows"><li><i class="sw" style="background:#e11d48">T</i><b>Tom (you)</b><span class="meta">3/3 HP · R3 · ⚡0</span></li><li><i class="sw" style="background:#a855f7">E</i><b>Eli</b><span class="meta">3/3 HP · R3 · ⚡0</span></li><li><i class="sw" style="background:#22c55e">A</i><b>Ada</b><span class="meta">3/3 HP · R3 · ⚡0</span></li><li><i class="sw" style="background:#3b82f6">C</i><b>Cy</b><span class="meta">2/3 HP · R3 · ⚡0</span></li><li><i class="sw" style="background:#f97316">D</i><b>Dee</b><span class="meta">3/3 HP · R3 · ⚡0</span></li><li><i class="sw" style="background:#facc15">B</i><b>Bo</b><span class="meta">1/3 HP · R3 · ⚡0</span></li></ul></div>
+<div class="panel" id="log" role="tabpanel" aria-labelledby="tab-log"><ul class="rows"><li><time>12:04</time>Tom moved to (7, 4)</li><li><time>12:03</time>Ada shot Cy · Cy has 2 HP</li><li><time>12:01</time>Bo gave 1 AP to Dee</li><li><time>12:00</time>Game started with 6 tanks</li></ul></div>
+<div class="panel" id="chat" role="tabpanel" aria-labelledby="tab-chat"><ul class="rows"><li><b>Ada</b> truce until the third tick?</li><li><b>Bo</b> lol no</li></ul><label class="sr" for="msg">Message</label><input id="msg" placeholder="Message everyone…"></div>
+<div class="panel" id="jury" role="tabpanel" aria-labelledby="tab-jury"><p class="muted">Destroyed players vote each cycle to give a living player +1 AP. Nobody has been destroyed yet.</p></div>
+</aside></main>
+<script>document.querySelectorAll('[role=tab]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[role=tab]').forEach(e=>e.setAttribute('aria-selected','false'));document.querySelectorAll('.panel').forEach(e=>e.classList.remove('on'));b.setAttribute('aria-selected','true');document.getElementById(b.getAttribute('aria-controls')).classList.add('on')})</script>
+</body></html>
