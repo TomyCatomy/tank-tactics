@@ -167,6 +167,8 @@ def test_payload_field_names(api):
     sched = state["game"]["schedule"]
     assert set(sched) == {"rrule", "timezone", "summary", "effective_rrule", "effective_timezone",
                           "effective_summary"}
+    # The Me tab's AP progress bar runs from the last tick to the next.
+    assert state["game"]["last_ap_tick_at"] == state["game"]["started_at"] < state["game"]["next_ap_tick_at"]
     d = client.get("/api/defaults").json()
     assert "Asia/Jerusalem" in d["timezones"] and d["config"]["ap"]["rrule"] == "FREQ=DAILY"
 

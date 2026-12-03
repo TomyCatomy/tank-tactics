@@ -64,6 +64,7 @@ def view_for(state: GameState, viewer_id: str | None) -> dict[str, Any]:
             "ended_at": state.ended_at,
             "winner_ids": list(state.winner_ids),
             "end_reason": state.end_reason,
+            "last_ap_tick_at": state.last_ap_tick_at if state.status == "active" else None,  # for the client's progress bar
             "next_ap_tick_at": next_ap_tick_at(state),
             "next_jury_close_at": next_jury_close_at(state),
             "ends_at": game_ends_at(state),
