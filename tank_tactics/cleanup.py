@@ -30,7 +30,8 @@ def idle_ticks(state: game.GameState) -> int:
     for entry in reversed(state.log):
         if entry.event_type in PLAYER_ACTIONS:
             break
-        n += entry.event_type == E.AP_TICK
+        if entry.event_type == E.AP_TICK:
+            n += entry.details.get("ticks", 1)  # a catch-up entry stands for many (NOTES.md 18)
     return n
 
 

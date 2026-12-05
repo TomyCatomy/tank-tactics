@@ -285,7 +285,7 @@ def test_rrule_catch_up_after_long_restart_is_collapsed(db):
     svc.store.close()
 
     clock.t += 400 * DAY  # down for over a year
-    svc2, _ = make_service(db, clock)
+    svc2, _ = make_service(db, clock, idle_game_max_cycles=0)  # all those ticks are idle: keep the game
     svc2.tick()
     s = svc2.games[gid]
     n, _, last = sched.between(T0, clock.t, 0)

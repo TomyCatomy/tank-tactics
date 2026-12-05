@@ -139,3 +139,13 @@ def test_idle_count_survives_a_restart(db):
     svc2.tick()
     assert svc2.get(gid) is None
 
+
+
+def test_ticks_logged_together_after_downtime_all_count():
+    # A per-minute schedule and two hours down: catch-up logs the 120 missed ticks as one
+    # entry (NOTES.md 18), but they are 120 idle ticks, past the limit.
+    svc, clock = make_service(idle_game_max_cycles=100)
+    gid, _, _ = setup_game(svc, config={"ap": {"rrule": "FREQ=MINUTELY"}})
+    clock.t += 120 * 60
+    svc.tick()
+    assert svc.get(gid) is None
