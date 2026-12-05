@@ -738,8 +738,9 @@ def test_schedule_preset_sets_the_rule_and_summarises_it(server, page):
     labels = preset.locator("option").all_inner_texts()
     assert "Every weekday (Mon–Fri)" in labels and any(t.startswith("Weekly on ") for t in labels)
     assert any(t.startswith("Monthly") for t in labels) and "Custom…" in labels
-    # Nothing that skips months: no 29th-31st, no fifth weekday.
-    assert not any(t in ("Monthly on the 29th", "Monthly on the 30th", "Monthly on the 31st") or "5th" in t for t in labels)
+    # Nothing that skips months: no 29th-31st, no fifth weekday ("Monthly, 5th Friday"; on the 5th of a
+    # month, "Monthly on the 5th" is fine).
+    assert not any(t in ("Monthly on the 29th", "Monthly on the 30th", "Monthly on the 31st") or ", 5th " in t for t in labels)
 
     preset.select_option("weekdays")
     at = sched.locator(".sched-row").get_by_label("at", exact=True)
