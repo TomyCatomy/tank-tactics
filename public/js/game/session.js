@@ -121,8 +121,11 @@ export function reconnectNow(session) {
 
 /** Re-fetch over HTTP (used right after an action so the UI never waits on the socket). */
 export async function refresh() {
-  if (!G) return;
-  try { onState(await api('GET', `/api/games/${G.gid}/state`, undefined, G.token)); } catch { }
+  const session = G;
+  if (!session) return;
+  let st;
+  try { st = await api('GET', `/api/games/${session.gid}/state`, undefined, session.token); } catch { return; }
+  if (session === G) onState(st); // not if the player moved on to another page meanwhile
 }
 
 /** POST to this game as the current seat; errors become a toast. Returns whether it worked. */
