@@ -170,7 +170,9 @@ function onState(st, offset) {
   if (offset === undefined) rememberView(G.token, st);
   const creds = saved.get(G.gid) || {};
   if (!creds.playerId || !creds.name) {
-    saved.set(G.gid, { ...creds, token: G.token, playerId: st.viewer_id, name: me()?.name });
+    const seats = { ...creds.seats };
+    delete seats[st.viewer_id]; // an older token for this same seat (see saved.openToken)
+    saved.set(G.gid, { ...creds, seats, token: G.token, playerId: st.viewer_id, name: me()?.name });
   }
   saved.setSummary(G.gid, st.game.config.lobby_name, st.game.status); // for the start page's list of games
   if (prev) {
