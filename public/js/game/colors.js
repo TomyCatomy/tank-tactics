@@ -3,7 +3,7 @@
 import { serverDefaults } from '../api.js';
 import { dot, h } from '../dom.js';
 import { isolate } from '../format.js';
-import { closeSheet, openSheet } from '../notify.js';
+import { closeSheetIf, openSheet, openSheetNow } from '../notify.js';
 import { G, me, postAndRefresh } from './session.js';
 
 /** The button on your own row in the lobby that opens the picker. */
@@ -12,7 +12,8 @@ export const colorButton = () => h('button', {
 }, 'Colour');
 
 async function choose(color) {
-  if (await postAndRefresh('color', { color })) closeSheet();
+  const sheet = openSheetNow();
+  if (await postAndRefresh('color', { color })) closeSheetIf(sheet);
 }
 
 export async function openColorSheet() {

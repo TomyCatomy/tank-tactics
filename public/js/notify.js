@@ -36,9 +36,20 @@ const escClose = (e) => { if (e.key === 'Escape') closeSheet(); };
 
 /** The open sheet's content builder, when it was opened with one (see refreshSheet). */
 let build = null;
+/** The open sheet (its backdrop), or null. */
+let current = null;
+
+/** The sheet open now, to pass to closeSheetIf() once something it started has finished. */
+export const openSheetNow = () => current;
+
+/** Close `sheet` if it is still open: not one opened since (or nothing, if it was null). */
+export function closeSheetIf(sheet) {
+  if (sheet && sheet === current) closeSheet();
+}
 
 export function closeSheet() {
   build = null;
+  current = null;
   $('#sheet-root')?.replaceChildren();
   document.removeEventListener('keydown', escClose);
 }
@@ -52,6 +63,7 @@ export function openSheet(...content) {
   const sheet = sheetEl(build ? build() : content);
   const backdrop = h('div', { class: 'sheet-backdrop', onclick: (e) => { if (e.target === backdrop) closeSheet(); } }, sheet);
   $('#sheet-root').replaceChildren(backdrop);
+  current = backdrop;
   document.addEventListener('keydown', escClose);
   sheet.querySelector('button:not(:disabled), input')?.focus();
 }

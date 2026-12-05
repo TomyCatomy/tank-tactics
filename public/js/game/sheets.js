@@ -2,13 +2,14 @@
 // The buttons are disabled with a reason when an action looks impossible; the server re-checks everything.
 import { dot, h, nameEl, wholeNumberInput } from '../dom.js';
 import { fmtDist, inRange, isolate, rangeDist } from '../format.js';
-import { closeSheet, openSheet } from '../notify.js';
+import { closeSheet, closeSheetIf, openSheet, openSheetNow } from '../notify.js';
 import { openDm } from './match.js';
 import { G, byId, me, post, refresh } from './session.js';
 
-/** Send an action; on success close the sheet and refresh. */
+/** Send an action; on success close the sheet it was sent from (not one opened since) and refresh. */
 export async function doAction(body) {
-  if (await post('action', body)) { closeSheet(); refresh(); }
+  const sheet = openSheetNow();
+  if (await post('action', body)) { closeSheetIf(sheet); refresh(); }
 }
 
 /** Why an action is unavailable, or null if it looks fine. */
@@ -78,7 +79,8 @@ function targetSheet(id) {
   const apIn = amountInput('AP'), hpIn = amountInput('HP');
   const rangeBlocker = blockers({ cost: 1, target: t, needRange: true });
   const removePlayer = async () => {
-    if (confirm(`Remove ${isolate(t.name)}? Their tank will be destroyed.`) && await post('remove', { player_id: t.id })) { closeSheet(); refresh(); }
+    const sheet = openSheetNow();
+    if (confirm(`Remove ${isolate(t.name)}? Their tank will be destroyed.`) && await post('remove', { player_id: t.id })) { closeSheetIf(sheet); refresh(); }
   };
   return [
     h('h2', {}, dot(t.color), nameEl(t.name)),
