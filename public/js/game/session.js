@@ -6,7 +6,7 @@ import { fmtDur, isolate, last } from '../format.js';
 import { notify, toast } from '../notify.js';
 import { route } from '../router.js';
 import { saved, sessionTokens } from '../storage.js';
-import { cachedView, forgetOtherSeats, forgetView, rememberView } from '../views.js';
+import { cachedView, forgetOtherSeats, forgetView, isOlder, rememberView } from '../views.js';
 import { trackUnread } from './chat.js';
 import { isOwnerError, showElsewhere } from './elsewhere.js';
 import { notificationFor } from './events.js';
@@ -167,7 +167,7 @@ function onState(st, offset) {
   if (!G) return;
   const prev = G.state;
   // Ignore stale snapshots (HTTP refresh and socket push can race).
-  if (prev && st.log.length && prev.log.length && last(st.log).id < last(prev.log).id) return;
+  if (isOlder(st, prev)) return;
   G.state = st;
   G.offset = offset ?? st.server_now - Date.now() / 1000;
   if (offset === undefined) rememberView(G.token, st);

@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import httpx
 
-from .test_ui import be_device_of
+from ..support import seat_auth
+from .test_ui import be_device_of, create_game
 
 
 def hold(page, pattern: str, fetch: bool = False) -> list:
@@ -48,3 +49,31 @@ def test_refresh_from_the_previous_game_is_not_drawn_into_the_next(server, page)
         c.post(f"/api/games/{b['game_id']}/join", json={"name": "Newcomer"}).raise_for_status()
     page.wait_for_selector("text=Newcomer", timeout=3000)
     assert page.locator(".game-code-id").inner_text() == b["game_id"]
+
+
+def test_late_refresh_does_not_roll_back_chat_or_repeat_dm_alerts(server, page):
+    host, bob = create_game(server)
+    gid = host["game_id"]
+    be_device_of(page, server, host)
+    page.goto(f"{server.url}/#/g/{gid}?t={host['token']}")
+    page.wait_for_selector(".lobby-chat textarea")
+
+    held = hold(page, f"**/api/games/{gid}/state", fetch=True)  # Ann's refresh after chatting: answered, delivered late
+    box = page.locator(".lobby-chat textarea")
+    box.fill("hi all")
+    box.press("Enter")
+    wait_for(page, held)
+    with httpx.Client(base_url=server.url) as c:  # meanwhile Bob DMs Ann, and the socket pushes it
+        c.post(f"/api/games/{gid}/chat", json={"to_id": host["player_id"], "text": "psst, alliance?"},
+               headers=seat_auth(bob)).raise_for_status()
+    page.wait_for_selector("#toasts .toast:has-text('DM from')")
+    page.wait_for_selector("#toasts .toast", state="detached", timeout=6000)
+    route, reply = held[0]
+    route.fulfill(response=reply)  # the older view, without Bob's DM, lands now
+    page.wait_for_timeout(500)
+    with httpx.Client(base_url=server.url) as c:  # any later change pushes a fresh view
+        c.post(f"/api/games/{gid}/chat", json={"to_id": None, "text": "public hello"},
+               headers=seat_auth(bob)).raise_for_status()
+    page.wait_for_selector("text=public hello")
+    page.wait_for_timeout(300)
+    assert page.locator("#toasts .toast", has_text="DM from").count() == 0  # Bob's one DM, announced once
