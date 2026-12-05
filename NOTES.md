@@ -315,3 +315,24 @@ Where the spec left room for interpretation, this is what I chose and why.
     From then on it is enforced like any other.
 46. **Signing in or out in one tab reloads the browser's other tabs** (a `storage` event on
     the sessions), since what they show belongs to the old sessions.
+
+## Dead games
+
+47. **A lobby that hasn't started two weeks after it was created is deleted** (not in the
+    spec), whether or not anyone joined or opened it: the game, its seats and tokens, its
+    log and its chat are removed from the database, as if it never existed. The age is
+    the server setting `LOBBY_MAX_AGE_DAYS` (default 14; `0` keeps lobbies forever),
+    counted from creation, not from the last activity. The scheduler sweeps on every pass,
+    so lobbies that went stale while the server was down go on its first pass after boot.
+    Open sockets are closed with `game_deleted` (and the reason), which drops the seat from the device; the
+    game's id stays taken until the next restart, so an old link can't open a new game in
+    that time (ids are random, so a collision after that is as unlikely as for any new id).
+    Closed lobbies (cancelled by the host) are kept, like finished games.
+48. **A started game in which no one has acted for 100 AP ticks in a row is deleted** the
+    same way (not in the spec). Moving, shooting, giving AP or HP, upgrading and jury votes
+    count as acting; chat doesn't. The ticks are counted from the log: those since the last
+    action, or since the start (an entry for many ticks applied together, see 18, counts
+    them all). The limit is `IDLE_GAME_MAX_CYCLES` (default 100; `0` keeps
+    them). Under `debug.fast_ticks` the ticks are seconds apart, so an idle debug game goes
+    within minutes. A player acting at the moment of the 100th tick keeps the game, since
+    due ticks are applied before the action.

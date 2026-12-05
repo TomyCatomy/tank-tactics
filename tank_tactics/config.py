@@ -308,6 +308,12 @@ class ServerConfig(BaseSettings):
     scheduler_max_sleep: float = Field(
         5.0, gt=0, description="Upper bound on scheduler sleeps; it otherwise wakes at the next due event."
     )
+    lobby_max_age_days: float = Field(
+        14, ge=0, description="Lobbies that haven't started this many days after creation are deleted. 0 = never."
+    )
+    idle_game_max_cycles: int = Field(
+        100, ge=0, description="Started games where no one has acted in this many AP ticks are deleted. 0 = never."
+    )
     max_message_length: int = Field(1000, ge=1, le=100_000)
     archive_cache_size: int = Field(
         16, ge=0, description="Finished/closed games kept in memory after use; the rest are read from disk."

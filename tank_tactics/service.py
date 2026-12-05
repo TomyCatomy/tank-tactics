@@ -24,6 +24,7 @@ from typing import Any, Callable, Iterator, Sequence
 
 from . import game, recurrence
 from .accounts import AccountsMixin, SeatIndex
+from .cleanup import CleanupMixin
 from .config import ConfigError, DebugConfig, GameConfig, ServerConfig, is_storable_text
 from .errors import ServiceError
 from .resync import Unsure
@@ -62,7 +63,7 @@ def _new_id(n: int = 6) -> str:
 
 
 
-class GameService(AccountsMixin):
+class GameService(AccountsMixin, CleanupMixin):
     def __init__(
         self,
         store: Store,
@@ -103,6 +104,8 @@ class GameService(AccountsMixin):
         # Called with (game_id, player_id, account ids) when a seat moves to another account,
         # so the Hub can drop the sockets of sessions holding none of those accounts.
         self.on_owner_change: Callable[[str, str, frozenset[str]], None] = lambda gid, pid, keep: None
+        # Called with (game_id, reason) after a dead game is deleted, so the Hub can close its sockets.
+        self.on_delete: Callable[[str, str], None] = lambda gid, reason: None
 
     # -- helpers ----------------------------------------------------------------
 
@@ -118,8 +121,9 @@ class GameService(AccountsMixin):
     def _reload(self, game_id: str) -> None:
         """Replace what is in memory about a game with what the database has."""
         state = self.store.load_game(game_id)
-        if state is None:
-            return  # its creation failed: there is nothing in memory either
+        if state is None:  # its creation failed, or it was deleted
+            self._forget_game(game_id)
+            return
         messages, tokens = self.store.load_messages(game_id), self.store.token_index(game_id)
         self.seat_index.replace_game(game_id, self.store.owner_index(game_id))
         with self._global:
@@ -382,12 +386,14 @@ class GameService(AccountsMixin):
     # -- time -------------------------------------------------------------------
 
     def tick(self) -> None:
-        """Apply any due AP ticks / jury closes / time limits for every active game."""
+        """Apply any due AP ticks / jury closes / time limits for every active game, then
+        delete the dead ones (see ``cleanup``)."""
         now = self.clock()
         for game_id, state in list(self.games.items()):
             due = game.next_due_at(state)
             if due is not None and due <= now:
                 self._mutate(game_id, lambda s: game.advance_time(s, self.clock(), self.rng))
+        self.delete_stale_games()
 
     def seconds_until_next_due(self) -> float | None:
         states = list(self.games.values())  # a copy: other threads add and remove games

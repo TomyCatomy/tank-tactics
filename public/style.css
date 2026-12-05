@@ -89,6 +89,10 @@ textarea { padding: 10px; min-height: 0; resize: none; }
 input[type=checkbox] { width: 22px; height: 22px; min-height: 0; accent-color: var(--accent); }
 input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 label { display: block; }
+/* The seat picker (top bar) shows whenever this device holds two seats in a game, e.g. after opening another
+   player's rejoin link. Like every field (see the end of this file), it needs 16px on touch screens, or iOS
+   zooms in when it gets focus; this comes after its own smaller size, so it wins. */
+@media (pointer: coarse) { .seat-switch select { font-size: 16px; } }
 .row { display: flex; gap: 8px; align-items: center; }
 .row > * { flex: 1; }
 .row > .shrink { flex: 0 0 auto; }

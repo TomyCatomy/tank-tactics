@@ -72,10 +72,24 @@ export const saved = {
       .map(([pid, s]) => [pid, s.token === oldToken ? { ...s, token } : s]));
     this.set(gid, { ...v, seats, token: v.token === oldToken ? token : v.token });
   },
-  useSeat(gid, playerId) {
+  /**
+   * Make the seat a rejoin link opened (`token`) the active one, keeping any other seats this device holds in
+   * the game. Its player isn't known until the game loads (see onState).
+   */
+  openToken(gid, token) {
     const v = this.get(gid);
-    const seat = this.seats(gid).find((x) => x.playerId === playerId);
-    if (v && seat) this.set(gid, { ...v, token: seat.token, playerId, name: seat.name });
+    if (!v?.token) { this.set(gid, { token }); return; }
+    const seats = { ...v.seats };
+    if (v.playerId) seats[v.playerId] = { token: v.token, name: v.name };
+    this.set(gid, { ...v, seats, token, playerId: undefined, name: undefined });
+  },
+  /** Make another of this game's seats the active one; the one it replaces stays among the seats. */
+  useSeat(gid, playerId) {
+    const v = this.get(gid), all = this.seats(gid);
+    const seat = all.find((x) => x.playerId === playerId);
+    if (!v || !seat) return;
+    const seats = Object.fromEntries(all.map((x) => [x.playerId, { token: x.token, name: x.name }]));
+    this.set(gid, { ...v, seats, token: seat.token, playerId, name: seat.name });
   },
 };
 

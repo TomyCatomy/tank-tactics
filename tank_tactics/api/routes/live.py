@@ -31,12 +31,18 @@ async def live(ws: WebSocket, game_id: str) -> None:
     except WebSocketDisconnect:
         return
     except (ServiceError, TimeoutError, json.JSONDecodeError) as e:
-        code, msg = (e.code, e.message) if isinstance(e, ServiceError) else ("unauthorized", "Authentication failed.")
-        await ws.send_json({"type": "error", "error": {"code": code, "message": msg}})
-        await ws.close(code=4401)
+        await _refuse(ws, e)
         return
 
     hub.connect(game_id, ws, player_id, accounts)
+    try:
+        # A link reset or seat move while authorize ran missed this socket: check again now
+        # that it is registered (any later one closes it through the Hub).
+        hub.service.recheck(game_id, data.get("token"), player_id, accounts)
+    except ServiceError as e:
+        hub.disconnect(game_id, ws)
+        await _refuse(ws, e)
+        return
     try:
         # A finished game may have to be read from the database: not on the event loop.
         await asyncio.to_thread(hub.service.get, game_id)
@@ -48,3 +54,9 @@ async def live(ws: WebSocket, game_id: str) -> None:
         pass
     finally:
         hub.disconnect(game_id, ws)
+
+
+async def _refuse(ws: WebSocket, e: Exception) -> None:
+    code, msg = (e.code, e.message) if isinstance(e, ServiceError) else ("unauthorized", "Authentication failed.")
+    await ws.send_json({"type": "error", "error": {"code": code, "message": msg}})
+    await ws.close(code=4401)

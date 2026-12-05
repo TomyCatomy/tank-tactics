@@ -4,12 +4,14 @@ import { claimSeat, forgetOtherAccountsSeats, linkSavedSeats, mountGoogleButton,
 import { configForm } from '../config-form.js';
 import { $, fill, h, nameEl } from '../dom.js';
 import { toast } from '../notify.js';
+import { currentNav, stillOn } from '../router.js';
 import { account, prefs, saved } from '../storage.js';
 import { prefetchView } from '../views.js';
 import { friendlyWarning, nameInput, spinner } from './shared.js';
 
 export async function renderHome() {
   document.title = 'Tank Tactics';
+  const nav = currentNav();
   const app = $('#app');
   app.replaceChildren(spinner());
   let defaults, allowDebug, auth;
@@ -21,9 +23,11 @@ export async function renderHome() {
     const zone = browserZone();
     if (zone && timezones?.includes(zone)) defaults.ap.timezone = zone;
   } catch (e) {
+    if (!stillOn(nav)) return;
     app.replaceChildren(h('div', { class: 'card' }, e.message));
     return;
   }
+  if (!stillOn(nav)) return;
   const signInOn = !!auth.google_client_id;
   const user = signInOn ? account.get()?.user : null;
   const gButton = signInOn && !user ? h('div', { class: 'gsi-button' }) : null;
@@ -48,10 +52,10 @@ export async function renderHome() {
       const why = listed.reason || linked.reason;
       if (why) toast(why.message, 'error');
       await forgetOtherAccountsSeats().catch(() => { });
-      if (home.isConnected) renderHome();
+      if (stillOn(nav)) renderHome();
       return;
     }
-    if (listed.status === 'fulfilled' && home.isConnected) fill(games, myGamesCard(listed.value, user));
+    if (listed.status === 'fulfilled' && stillOn(nav)) fill(games, myGamesCard(listed.value, user));
   }
 }
 

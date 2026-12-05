@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Iterable
 
-from sqlalchemy import select, true, union_all
+from sqlalchemy import delete, select, true, union_all
 from sqlalchemy.engine import Connection
 
 from ..game import GameState, LogEntry
@@ -11,7 +11,7 @@ from .base import StoreBase
 from .mapping import load_games, messages_by_game
 from .records import Message
 from .saving import save_statements
-from .schema import GameRow, MessageRow, PlayerRow, SeatTokenRow
+from .schema import ActionRow, GameRow, JuryVoteRow, MessageRow, PlayerRow, SeatTokenRow
 
 
 class GameStore(StoreBase):
@@ -49,6 +49,16 @@ class GameStore(StoreBase):
 
         new_id = self._run("add_message", add, replay=add_unless_sent)
         return Message(new_id, game_id, ts, from_id, to_id, text)
+
+    def delete_game(self, game_id: str) -> None:
+        """Delete a game and everything in it (players, seat tokens, log, votes, chat), in
+        one transaction. Safe to run twice."""
+        self._write("delete_game", lambda replay: [
+            delete(table).where(column == game_id) for table, column in (
+                (SeatTokenRow, SeatTokenRow.game_id), (ActionRow, ActionRow.game_id),
+                (JuryVoteRow, JuryVoteRow.game_id), (MessageRow, MessageRow.game_id),
+                (PlayerRow, PlayerRow.game_id), (GameRow, GameRow.id))
+        ])
 
     # -- reads ----------------------------------------------------------------
 

@@ -117,7 +117,9 @@ def test_database_queries_are_traced_without_values(instrumented):
     assert "INSERT INTO" in statements
     for value in (host["token"], host["session"], "Secret Name", "hidden words"):
         assert value not in statements
-    assert "db.client.connections.usage" in _metrics(reader)
+    # The pool gauge: renamed by the semantic conventions in opentelemetry-instrumentation-sqlalchemy 0.67;
+    # requirements.txt allows both.
+    assert {"db.client.connections.usage", "db.client.connection.count"} & set(_metrics(reader))
 
 
 def test_an_instrumentor_that_fails_to_start_does_not_stop_the_server(monkeypatch):
