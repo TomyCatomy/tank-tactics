@@ -175,8 +175,9 @@ instance's load: `system_cpu_utilization_ratio`, `system_cpu_load_average_1m` (a
 `process_cpu_utilization_ratio` and `process_memory_usage_bytes`.
 Each database query is a client span under the request that made it (`db.system` is
 `postgresql`, with Neon's host as `net.peer.name`, so Tempo's service graph shows Neon
-as a dependency), and `db_client_connections_usage` shows the pool's idle and used
-connections. A `db <operation>` span (`db save`, `db user_seats` and so on) wraps each of
+as a dependency), and `db_client_connection_count` shows the pool's idle and used
+connections (`db_client_connections_usage` in deploys from before
+opentelemetry-instrumentation-sqlalchemy 0.67). A `db <operation>` span (`db save`, `db user_seats` and so on) wraps each of
 the store's operations, so a whole transaction can be timed. At this game's
 traffic (about 1,000 players) it uses a small part of the free tier, and egress to
 Grafana stays within AWS's free 100 GB a month.

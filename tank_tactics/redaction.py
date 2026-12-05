@@ -99,8 +99,9 @@ class RedactingSpanExporter(SpanExporter):
     def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
         return self.inner.export([_span(s) for s in spans])
 
-    def shutdown(self) -> None:
-        self.inner.shutdown()
+    def shutdown(self, *args: Any, **kwargs: Any) -> None:
+        # Passed on as given: newer SDKs add ``timeout_millis``, older ones call it bare.
+        self.inner.shutdown(*args, **kwargs)
 
     def force_flush(self, timeout_millis: int = 30000) -> bool:
         return self.inner.force_flush(timeout_millis)
@@ -128,8 +129,8 @@ class RedactingLogProcessor(LogRecordProcessor):
         record.attributes = attributes(record.attributes)
         record.exception = None  # its text is in the (now redacted) exception.* attributes
 
-    def shutdown(self) -> None:
-        pass
+    def shutdown(self, timeout_millis: float = 30_000, **_kwargs: Any) -> None:
+        pass  # nothing to flush (newer SDKs pass ``timeout_millis``)
 
     def force_flush(self, timeout_millis: int = 30000) -> bool:
         return True
