@@ -6,7 +6,7 @@ import { fmtDur, isolate, last } from '../format.js';
 import { notify, toast } from '../notify.js';
 import { route } from '../router.js';
 import { saved, sessionTokens } from '../storage.js';
-import { cachedView, forgetOtherSeats, forgetView, rememberView } from '../views.js';
+import { cachedView, forgetOtherSeats, forgetView, isOlder, rememberView } from '../views.js';
 import { trackUnread } from './chat.js';
 import { isOwnerError, showElsewhere } from './elsewhere.js';
 import { notificationFor } from './events.js';
@@ -121,8 +121,11 @@ export function reconnectNow(session) {
 
 /** Re-fetch over HTTP (used right after an action so the UI never waits on the socket). */
 export async function refresh() {
-  if (!G) return;
-  try { onState(await api('GET', `/api/games/${G.gid}/state`, undefined, G.token)); } catch { }
+  const session = G;
+  if (!session) return;
+  let st;
+  try { st = await api('GET', `/api/games/${session.gid}/state`, undefined, session.token); } catch { return; }
+  if (session === G) onState(st); // not if the player moved on to another page meanwhile
 }
 
 /** POST to this game as the current seat; errors become a toast. Returns whether it worked. */
@@ -164,13 +167,15 @@ function onState(st, offset) {
   if (!G) return;
   const prev = G.state;
   // Ignore stale snapshots (HTTP refresh and socket push can race).
-  if (prev && st.log.length && prev.log.length && last(st.log).id < last(prev.log).id) return;
+  if (isOlder(st, prev)) return;
   G.state = st;
   G.offset = offset ?? st.server_now - Date.now() / 1000;
   if (offset === undefined) rememberView(G.token, st);
   const creds = saved.get(G.gid) || {};
   if (!creds.playerId || !creds.name) {
-    saved.set(G.gid, { ...creds, token: G.token, playerId: st.viewer_id, name: me()?.name });
+    const seats = { ...creds.seats };
+    delete seats[st.viewer_id]; // an older token for this same seat (see saved.openToken)
+    saved.set(G.gid, { ...creds, seats, token: G.token, playerId: st.viewer_id, name: me()?.name });
   }
   saved.setSummary(G.gid, st.game.config.lobby_name, st.game.status); // for the start page's list of games
   if (prev) {

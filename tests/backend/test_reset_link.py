@@ -92,3 +92,33 @@ def test_reset_works_after_the_game_and_survives_a_restart(db):
     assert svc2.authenticate(gid, new["token"], [bob["session"]]) == bob["player_id"]
     with pytest.raises(ServiceError):
         svc2.authenticate(gid, bob["token"], [bob["session"]])
+
+
+def _change_during_authorize(svc, change):
+    """Make ``change`` happen just after the WebSocket's authorize returns, before the
+    socket is registered with the Hub (the gap the socket's re-check closes)."""
+    real = svc.authorize
+
+    def authorize(*args):
+        out = real(*args)
+        change()
+        return out
+
+    svc.authorize = authorize
+
+
+@pytest.mark.parametrize("change", ["reset", "moved"])
+def test_socket_signing_in_while_the_seat_changes_hands_is_refused(api, change):
+    client, svc, _ = api
+    gid = svc.create_game("Ann")["game_id"]
+    bob = svc.join_game(gid, "Bob")
+    other = svc.new_device()["token"]  # another device, which takes the tank with its link
+    _change_during_authorize(svc, {
+        "reset": lambda: svc.reset_seat_token(gid, bob["player_id"]),
+        "moved": lambda: svc.take_seat(gid, bob["token"], [other]),
+    }[change])
+    with client.websocket_connect(f"/ws/{gid}") as ws:
+        ws.send_json(ws_auth(bob))
+        msg = ws.receive_json()
+    assert msg["type"] == "error"  # never Bob's private view
+    assert msg["error"]["code"] == ("unauthorized" if change == "reset" else "account_required")

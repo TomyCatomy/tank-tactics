@@ -53,6 +53,17 @@ class OwnershipMixin:
             raise not_yours(owner)
         return player_id, ids
 
+    def recheck(self: GameService, game_id: str, token: Any, player_id: str, accounts: frozenset[str]) -> None:
+        """Raise if ``authorize``'s answer no longer holds: the token was reset, or the seat
+        moved to an account outside ``accounts``. Memory only, so the WebSocket can call it on
+        the event loop right after registering, which closes the gap a reset or move could
+        otherwise slip through while ``authorize`` ran in a thread."""
+        if self.seat_of(game_id, token) != player_id:
+            raise ServiceError("unauthorized", "Invalid player token for this game.", 401)
+        owner = self.seat_index.owner(game_id, player_id)
+        if owner is None or owner.user_id not in accounts:
+            raise not_yours(owner)
+
     def authenticate(self: GameService, game_id: str, token: Any, sessions: Sequence[Any]) -> str:
         return self.authorize(game_id, token, sessions)[0]
 

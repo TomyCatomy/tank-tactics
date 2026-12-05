@@ -76,8 +76,8 @@ async function seatsNotOnAccount() {
     const mine = new Set(held.map((g) => `${g.game_id}/${g.player_id}`));
     const games = new Set(held.map((g) => g.game_id));
     return Object.entries(saved.all())
-      .filter(([gid, v]) => (v.token && !v.playerId ? !games.has(gid)
-        : saved.seats(gid).some((s) => !mine.has(`${gid}/${s.playerId}`))))
+      .filter(([gid, v]) => (v.token && !v.playerId && !games.has(gid))
+        || saved.seats(gid).some((s) => !mine.has(`${gid}/${s.playerId}`)))
       .map(([gid, v]) => v.lobbyName || gid);
   } catch { return null; }
 }
@@ -98,10 +98,14 @@ export async function linkSavedSeats() {
   if (tokens.length) await accountApi('POST', '/api/me/seats/link', { tokens });
 }
 
-/** Every seat saved on this device: [{gid, token}]. An entry saved from a rejoin link has only a token until the game loads. */
+/**
+ * Every seat saved on this device: [{gid, token}]. The seat a rejoin link just opened has only a token until the
+ * game loads (saved.seats() leaves it out until then), next to any other seats the device holds in that game.
+ */
 function deviceSeats() {
   return Object.entries(saved.all())
-    .flatMap(([gid, v]) => (v.token && !v.playerId ? [{ gid, token: v.token }] : saved.seats(gid).map((s) => ({ gid, token: s.token }))))
+    .flatMap(([gid, v]) => [...(v.token && !v.playerId ? [{ gid, token: v.token }] : []),
+      ...saved.seats(gid).map((s) => ({ gid, token: s.token }))])
     .slice(0, 500);
 }
 

@@ -331,7 +331,8 @@ Where the spec left room for interpretation, this is what I chose and why.
 48. **A started game in which no one has acted for 100 AP ticks in a row is deleted** the
     same way (not in the spec). Moving, shooting, giving AP or HP, upgrading and jury votes
     count as acting; chat doesn't. The ticks are counted from the log: those since the last
-    action, or since the start. The limit is `IDLE_GAME_MAX_CYCLES` (default 100; `0` keeps
+    action, or since the start (an entry for many ticks applied together, see 18, counts
+    them all). The limit is `IDLE_GAME_MAX_CYCLES` (default 100; `0` keeps
     them). Under `debug.fast_ticks` the ticks are seconds apart, so an idle debug game goes
     within minutes. A player acting at the moment of the 100th tick keeps the game, since
     due ticks are applied before the action.

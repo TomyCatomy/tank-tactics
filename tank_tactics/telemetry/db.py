@@ -4,8 +4,9 @@ Every query the store runs becomes a client span (``db.system`` ``postgresql`` o
 ``sqlite``, the server address, database name and the SQL text). The SQL is the
 statement with placeholders, since the store only binds parameters, so no values
 (tokens, names, chat text) are recorded, and the redacting exporter masks anything
-secret-looking anyway. The pool's ``db.client.connections.usage`` gauge (idle / used)
-shows whether Neon connections are running out. Instrumenting it here, rather than the
+secret-looking anyway. The pool's idle / used gauge shows whether Neon connections are
+running out (``db.client.connection.count`` from instrumentation 0.67 on,
+``db.client.connections.usage`` before). Instrumenting it here, rather than the
 psycopg driver, covers both backends and the pool.
 
 The store adds a ``db <operation>`` span around each of its operations (see

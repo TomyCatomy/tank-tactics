@@ -48,7 +48,7 @@ player's, is refused.
 
 | Action | Cost | What it does |
 |---|---|---|
-| **Move** | 1 AP | Move one tile in any of the 8 directions, onto an empty tile. |
+| **Move** | 1 AP | Move one tile up, down, left or right, onto an empty tile. |
 | **Shoot** | 1 AP | Deal 1 damage to any tank within your range. Allies too. |
 | **Give AP** | the AP you give | Hand any amount of your AP to a tank within your range. |
 | **Give HP** | the HP you give | Hand some of your HP to a tank within your range. You must keep at least 1. |
