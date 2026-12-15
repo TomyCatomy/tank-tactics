@@ -30,6 +30,16 @@ def pytest_collection_modifyitems(items):
             item.add_marker(pytest.mark.ui)
 
 
+_stopping: list[threading.Thread] = []
+
+
+@pytest.fixture(scope="session", autouse=True)
+def wait_for_stopped():
+    yield
+    for thread in _stopping:
+        thread.join(timeout=10)
+
+
 class LiveServer:
     """Runs the app on a fixed port in a background thread; can be stopped and restarted."""
 
@@ -72,10 +82,16 @@ class LiveServer:
             if not server.should_exit:
                 raise
 
-    def stop(self) -> None:
+    def stop(self, wait: bool = True) -> None:
+        """Ask the server to exit. A test that restarts it waits for the port to be free; a
+        fixture's teardown doesn't (uvicorn takes ~0.2 s to notice), and ``wait_for_stopped``
+        collects those threads once at the end of the session."""
         assert self._server and self._thread
         self._server.should_exit = True
-        self._thread.join(timeout=10)
+        if wait:
+            self._thread.join(timeout=10)
+        else:
+            _stopping.append(self._thread)
 
 
 @pytest.fixture
@@ -86,7 +102,7 @@ def server():
     srv.start()
     yield srv
     if srv.running:
-        srv.stop()
+        srv.stop(wait=False)
 
 
 @pytest.fixture
@@ -98,7 +114,7 @@ def auth_server():
     srv.start()
     yield srv
     if srv.running:
-        srv.stop()
+        srv.stop(wait=False)
 
 
 @pytest.fixture
@@ -109,7 +125,7 @@ def server_without_debug():
     srv.start()
     yield srv
     if srv.running:
-        srv.stop()
+        srv.stop(wait=False)
 
 
 @pytest.fixture(scope="session")
