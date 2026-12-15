@@ -12,7 +12,7 @@ The project uses a local venv at `.venv` (Windows paths shown; on macOS/Linux us
 python -m venv .venv && .venv/Scripts/python -m pip install -r requirements-dev.txt
 
 .venv/Scripts/python -m tank_tactics.server          # http://localhost:8080, API docs at /docs
-.venv/Scripts/python -m pytest -q                    # all tests
+.venv/Scripts/python -m pytest -q                    # all tests, in parallel on 8 workers (pytest-xdist; add -n0 to run in one process, e.g. under a debugger)
 .venv/Scripts/python -m pytest -q tests/backend      # or tests/frontend (browser tests)
 .venv/Scripts/python -m pytest -q tests/backend/test_game.py::test_shoot_costs_one_ap_and_deals_one_damage
 .venv/Scripts/python -m pytest -q -k fog             # by keyword
