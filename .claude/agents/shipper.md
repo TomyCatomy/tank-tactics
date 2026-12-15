@@ -16,9 +16,9 @@ The parent tells you the mode (`open` or `review`), the worktree path, the branc
 2. **Push** with `git push -u origin <branch>`, or `--force-with-lease` if you rebased a branch that was already pushed. Never push to any other branch.
 3. **Open the pull request** into `staging`: `gh pr create --base staging --head <branch>`. The tool that creates pull requests in the host app uses the thread's own checkout, not this worktree. The body describes the change, says `Playtest: waiting for CI`, and ends with the attribution line you were given. If a PR already exists for the branch, update its body. CI starts now, so the local checks below run alongside it instead of before it.
 4. **Run the local checks**, so a broken branch is caught in seconds rather than after CI's round trip. Read only the summary line and any failures.
-   - **Fast tests on the tip, always:** `pytest -q -m "not ui"` (about 10 seconds).
+   - **Fast tests on the tip, always:** `pytest -q -m "not ui"` (a few seconds).
    - **Fast tests on every earlier commit**, if there is more than one commit, because CI only tests the tip. Check each one out without rewriting anything: `for c in $(git rev-list --reverse origin/staging..HEAD~1); do git checkout -q $c && <python> -m pytest -q -m "not ui" || break; done; git checkout -q <branch>`.
-   - **Browser tests, only if the diff touches `public/` or `tank_tactics/api/`:** `pytest -q -m ui` (about 2 minutes, in the background alongside the rest).
+   - **Browser tests, only if the diff touches `public/` or `tank_tactics/api/`:** `pytest -q -m ui` (about 1 minute, in the background alongside the rest).
    - **A long fuzz, only if the diff touches `tank_tactics/game/`:** `.claude/skills/playtest/scripts/playtest.py --fuzz-games 100 --out <scratchpad>/fuzz.json` in the background, since CI fuzzes fewer games.
    If a browser test fails, re-run just that test once: if it passes, report it as flaky rather than as a failure.
 5. **Report and stop.** If a check failed, hand back with the failing test, its error and the commit. Otherwise say the local checks passed. Don't wait for CI. The parent watches the pull request and starts you again in `review` mode once its checks finish.
