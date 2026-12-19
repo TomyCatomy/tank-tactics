@@ -30,7 +30,14 @@ export const dayOrdinal = (d) => `${d}${(d % 100 >= 11 && d % 100 <= 13) ? 'th' 
  */
 export const isolate = (name) => `⁨${name}⁩`;
 
-export const initials = (name) => name.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase() || '?';
+const graphemes = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+
+/** The first user-perceived character of a word: a whole emoji, flag or accented letter, never half of one. */
+const firstGrapheme = (word) => (graphemes ? graphemes.segment(word)[Symbol.iterator]().next().value.segment : Array.from(word)[0]);
+
+/** Up to two initials, the first character of each of the first two words, or "?" for a blank name. */
+export const initials = (name) => name.trim().split(/\s+/).filter(Boolean).slice(0, 2)
+  .map((w) => firstGrapheme(w).toUpperCase()).join('') || '?';
 
 /** Whether b is one move from a: up, down, left or right (no diagonals), like the server. */
 export const adjacent = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y) === 1;
