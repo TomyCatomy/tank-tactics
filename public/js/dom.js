@@ -33,23 +33,43 @@ export const sv = (tag, attrs, ...kids) => build(document.createElementNS(SVGNS,
 export const fill = (el, ...kids) => { el.replaceChildren(); return build(el, {}, kids); };
 
 const CONTROLS = new Set(['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA']);
-/** A control's identity: its label, or failing that its text. Controls only morph into the same control. */
-const sameControl = (a, b) => !CONTROLS.has(a.nodeName)
-  || (a.getAttribute('aria-label') || a.textContent) === (b.getAttribute('aria-label') || b.textContent);
+/**
+ * Whether element `a` may morph into `b`. Elements with a `data-key` only morph into the same key
+ * (a list row stays the row of the same item, its listeners with it); controls only into the same
+ * control, as told by its label, or failing that its text.
+ */
+const sameElement = (a, b) => a.getAttribute('data-key') === b.getAttribute('data-key') && (!CONTROLS.has(a.nodeName)
+  || (a.getAttribute('aria-label') || a.textContent) === (b.getAttribute('aria-label') || b.textContent));
 
 /**
  * Make `el` look like `next` (a freshly built copy of it), changing as little of the DOM as
  * possible: matching elements keep their identity, focus, typed value and listeners, so `next`
- * must come from the same builder. A control whose label changed is replaced, listeners and all.
+ * must come from the same builder. A control whose label changed is replaced, listeners and all,
+ * and so is an element whose `data-key` changed.
  */
 export function morph(el, next) {
-  if (el.nodeName !== next.nodeName || (el.nodeType === Node.ELEMENT_NODE && !sameControl(el, next))) { el.replaceWith(next); return; }
+  if (el.nodeName !== next.nodeName || (el.nodeType === Node.ELEMENT_NODE && !sameElement(el, next))) { el.replaceWith(next); return; }
   if (el.nodeType !== Node.ELEMENT_NODE) { if (el.nodeValue !== next.nodeValue) el.nodeValue = next.nodeValue; return; }
   for (const { name } of [...el.attributes]) if (!next.hasAttribute(name)) el.removeAttribute(name);
   for (const { name, value } of next.attributes) if (el.getAttribute(name) !== value) el.setAttribute(name, value);
   const kids = [...el.childNodes], nextKids = [...next.childNodes];
   nextKids.forEach((n, i) => (i < kids.length ? morph(kids[i], n) : el.append(n)));
   for (const k of kids.slice(nextKids.length)) k.remove();
+}
+
+/**
+ * Update `el`'s children to `kids` (built afresh, as for fill()) with morph(), for parts of the
+ * page redrawn on every state push. If that replaced the focused element (a relabelled tab, a
+ * reordered row), the focus moves to its replacement, found by the same id or `data-key`.
+ */
+export function morphChildren(el, ...kids) {
+  const active = document.activeElement;
+  const was = active !== el && el.contains(active) ? (active.id ? `#${CSS.escape(active.id)}`
+    : active.dataset?.key ? `[data-key="${CSS.escape(active.dataset.key)}"]` : null) : null;
+  const next = el.cloneNode(false);
+  build(next, {}, kids);
+  morph(el, next);
+  if (was && !el.contains(document.activeElement)) el.querySelector(was)?.focus({ preventScroll: true });
 }
 
 /**
