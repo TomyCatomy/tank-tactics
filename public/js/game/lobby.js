@@ -1,7 +1,7 @@
 // The lobby screen: invite links, players, chat and settings. On phones one panel shows at a time.
 import { api, authConfig } from '../api.js';
 import { configForm } from '../config-form.js';
-import { $, dot, fill, h, helpTip, nameEl, tabButtons } from '../dom.js';
+import { $, dot, fill, h, helpTip, morphChildren, nameEl, tabButtons } from '../dom.js';
 import { isolate } from '../format.js';
 import { copyRow, toast } from '../notify.js';
 import { route } from '../router.js';
@@ -76,7 +76,7 @@ export function renderLobbyTabs() {
     renderChat(); // clears unread if the chat just came into view, and redraws these tabs
     if (k === 'chat') scrollChatToEnd();
   };
-  G.nodes.lobbyTabs.replaceChildren(...tabButtons(tabs, G.lobbyTab, select, unreadTotal(), { prefix: 'lobby', panelId: (k) => `lobby-panel-${k}` }));
+  morphChildren(G.nodes.lobbyTabs, tabButtons(tabs, G.lobbyTab, select, unreadTotal(), { prefix: 'lobby', panelId: (k) => `lobby-panel-${k}` }));
   for (const [k, panel] of Object.entries(G.nodes.lobbyPanels)) {
     panel.classList.toggle('active', G.lobbyTab === k);
     // Phones show one panel at a time, as tab panels; wider screens show them all as plain cards.

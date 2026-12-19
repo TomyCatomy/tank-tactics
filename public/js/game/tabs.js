@@ -79,14 +79,17 @@ export function meTab() {
 export function playersTab() {
   const my = me(), votes = voteTally();
   const note = (text) => h('span', { class: 'muted small' }, text);
+  // A row outlives the state it was drawn from (renderTab morphs it), so it looks its player up.
+  const open = (id) => { const p = G.state.players.find((q) => q.id === id); if (p?.alive) selectPlayer(p); return !!p?.alive; };
   // Sorted by alive then name; never by AP (it may be hidden).
   const list = [...G.state.players].sort((a, b) => (b.alive - a.alive) || a.name.localeCompare(b.name));
   return h('ul', { class: 'plist' }, list.map((p) => h('li', {
     class: p.alive ? 'clickable' : 'dead', // living tanks open their action sheet
-    onclick: () => { if (p.alive) selectPlayer(p); },
+    'data-key': `player-${p.id}`,
+    onclick: () => open(p.id),
     tabindex: p.alive ? '0' : null,
     'aria-haspopup': p.alive ? 'dialog' : null,
-    onkeydown: (e) => { if (p.alive && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); selectPlayer(p); } },
+    onkeydown: (e) => { if ((e.key === 'Enter' || e.key === ' ') && open(p.id)) e.preventDefault(); },
   },
     tankChip(p),
     h('span', { class: 'pname' }, nameEl(p.name), p.id === my?.id ? ' (you)' : '',
@@ -110,7 +113,9 @@ export function logTab() {
     h('time', {}, fmtTime(e.ts)),
     h('div', {}, describe(e),
       e.visibility !== 'public' ? h('div', { class: 'private' }, VISIBILITY_NOTE[e.visibility] || VISIBILITY_NOTE.participants) : null))));
-  return h('div', { class: 'stack' }, sel, G.nodes.logList);
+  // One long-lived panel, so a state push doesn't take the focus off the filter.
+  G.nodes.logPanel ||= h('div', { class: 'stack' }, sel, G.nodes.logList);
+  return G.nodes.logPanel;
 }
 
 export function juryTab() {
@@ -120,7 +125,7 @@ export function juryTab() {
   const myVote = jury.votes.find((v) => v.juror_id === my?.id)?.candidate_id;
   const isJuror = my?.is_juror && st.game.status === 'active';
   const voteButton = (p) => h('button', {
-    class: myVote === p.id ? 'small primary' : 'small',
+    class: myVote === p.id ? 'small primary' : 'small', 'data-key': `vote-${p.id}`,
     onclick: () => postAndRefresh('vote', { candidate_id: p.id }),
   }, myVote === p.id ? 'Voted ✓' : 'Vote');
   return h('div', { class: 'stack' },
@@ -129,7 +134,7 @@ export function juryTab() {
     st.game.status === 'active' ? h('p', {}, 'This cycle closes in ', h('b', { 'data-until': jury.closes_at }, '…'), '.') : null,
     scheduleSummary() ? h('p', { class: 'muted small' }, 'Cycles close on the AP schedule, right after each AP tick: ', scheduleSummary(), '.') : null,
     !rules.votes_public ? h('p', { class: 'muted small' }, 'Votes are secret in this game: you only see your own.') : null,
-    h('ul', { class: 'plist' }, st.players.filter((p) => p.alive).map((p) => h('li', {},
+    h('ul', { class: 'plist' }, st.players.filter((p) => p.alive).map((p) => h('li', { 'data-key': `candidate-${p.id}` },
       tankChip(p),
       h('span', { class: 'pname' }, nameEl(p.name), p.id === my?.id ? ' (you)' : ''),
       h('span', { class: 'pstats' }, tally[p.id] ? `${tally[p.id]} vote(s)` : ''),

@@ -1,5 +1,5 @@
 // The match screen (active or finished game): board on one side, tabs on the other.
-import { $, h, tabButtons } from '../dom.js';
+import { $, h, morphChildren, tabButtons } from '../dom.js';
 import { renderBoard } from './board.js';
 import { chatPanel, renderChat, unreadTotal } from './chat.js';
 import { renderGameOver } from './game-over.js';
@@ -64,18 +64,29 @@ function tabList() {
 export function renderTabs() {
   const tabs = tabList();
   if (!tabs.some(([k]) => k === G.tab)) G.tab = 'me';
-  G.nodes.tabs.replaceChildren(...tabButtons(tabs, G.tab, showTab, unreadTotal(), { prefix: 'game', panelId: () => 'game-panel' }));
+  morphChildren(G.nodes.tabs, tabButtons(tabs, G.tab, showTab, unreadTotal(), { prefix: 'game', panelId: () => 'game-panel' }));
   G.nodes.body.setAttribute('aria-labelledby', `game-tab-${G.tab}`);
 }
 
+/**
+ * Draw the open tab. A state push while it stays open updates it in place, so what has the
+ * focus keeps it. The chat and log panels are long-lived nodes, updated by their own code:
+ * re-inserting them would blur the message box (and close a phone's keyboard) or the filter.
+ */
 export function renderTab() {
+  const body = G.nodes.body, shown = body.firstElementChild;
+  let panel;
   if (G.tab === 'chat') {
-    // Re-inserting the panel on every state push would blur the message box (and close a phone's keyboard).
-    if (G.nodes.chat.parentNode !== G.nodes.body) G.nodes.body.replaceChildren(G.nodes.chat);
+    panel = G.nodes.chat;
+    if (shown !== panel) body.replaceChildren(panel);
     renderChat();
   } else {
-    G.nodes.body.replaceChildren((TABS[G.tab] || meTab)());
+    panel = (TABS[G.tab] || meTab)();
+    if (panel === shown) { /* a long-lived panel, already updated */ }
+    else if (G.nodes.shownTab === G.tab && shown && !shown.contains(G.nodes.logList)) morphChildren(body, panel);
+    else body.replaceChildren(panel);
   }
+  G.nodes.shownTab = G.tab;
   updateCountdowns();
 }
 
