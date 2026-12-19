@@ -42,7 +42,7 @@ const tankName = (p, maxHp) => `${isolate(p.name)}${p.id === G.state.viewer_id ?
 /** Enter or Space on a focused board item does what tapping it does. */
 const onActivate = (fn) => (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); } };
 
-function tankShape(p, { maxHp, isMine, isSelected, live }) {
+function tankShape(p, { maxHp, isMine, isSelected, live, fallback }) {
   const cx = p.x + 0.5;
   if (!p.alive) {
     return sv('g', { class: 'tank wrecked' }, sv('title', {}, `Wreck of ${isolate(p.name)}, at ${p.x},${p.y}`), sv('path', {
@@ -56,7 +56,7 @@ function tankShape(p, { maxHp, isMine, isSelected, live }) {
     class: i < p.hp ? 'hp-pip' : 'hp-pip empty', cx: cx - (shown * w) / 2 + (i + 0.5) * w, cy: p.y + 0.81, r: w / 2 - 0.018,
   }));
   return sv('g', {
-    class: isMine ? 'tank mine' : 'tank', 'data-key': `tank-${p.id}`, role: live ? 'button' : null, tabindex: live ? '0' : null,
+    class: isMine ? 'tank mine' : 'tank', 'data-key': `tank-${p.id}`, 'data-fallback-key': isMine ? null : fallback, role: live ? 'button' : null, tabindex: live ? '0' : null,
     'aria-label': tankName(p, maxHp), 'aria-haspopup': live ? 'dialog' : null,
     onkeydown: live ? onActivate(() => selectPlayer(p)) : null,
   },
@@ -81,6 +81,8 @@ export function renderBoard() {
   const live = !G.replay?.frame;
   const onBoard = players.filter((p) => blocksTile(p, config));
   const sel = live ? (byId(G.selected) || (my?.alive ? my : null)) : null;
+  // Where the focus goes when a focused tank or tile is gone (a wreck, a tile you moved onto): your tank.
+  const fallback = my?.alive ? `tank-${my.id}` : null;
 
   const svg = sv('svg', { class: 'board', viewBox: `-0.6 -0.6 ${N + 0.7} ${N + 0.7}`, role: 'group', 'aria-label': `Board, ${N} by ${N}` });
   const tiles = sv('g', { class: 'tiles' }), hl = sv('g', { class: 'hl' }), tanks = sv('g', { class: 'tanks' }), hits = sv('g', { class: 'hits' });
@@ -107,7 +109,7 @@ export function renderBoard() {
     if (mine && st.game.status === 'active') {
       for (const { x, y } of freeNeighbours(sel, players, N, config)) {
         hl.append(sv('rect', {
-          class: 'move-target', 'data-key': `move-${x}-${y}`, x: x + 0.1, y: y + 0.1, width: 0.8, height: 0.8, rx: 0.14, filter: 'url(#tt-glow)',
+          class: 'move-target', 'data-key': `move-${x}-${y}`, 'data-fallback-key': fallback, x: x + 0.1, y: y + 0.1, width: 0.8, height: 0.8, rx: 0.14, filter: 'url(#tt-glow)',
           role: 'button', tabindex: '0', 'aria-label': `Move to ${x},${y} for 1 AP`, 'aria-haspopup': 'dialog',
           onkeydown: onActivate(() => openMoveSheet(x, y)),
         }));
@@ -121,6 +123,7 @@ export function renderBoard() {
       isMine: live && p.id === my?.id,
       isSelected: live && sel && p.id === sel.id && p.id !== my?.id,
       live,
+      fallback,
     }));
   }
 
@@ -144,7 +147,8 @@ export function renderBoard() {
     key('key-other', 'selected tank’s range'),
     h('span', { class: 'key-tags' }, 'R = range · ⚡ = AP · pips = HP'));
   // The board is redrawn on every state push: keep the keyboard focus on the same tank or tile.
-  const focused = G.nodes.board.contains(document.activeElement) ? document.activeElement.dataset?.key : null;
+  const focused = G.nodes.board.contains(document.activeElement) ? document.activeElement.dataset : null;
   G.nodes.board.replaceChildren(svg, legend);
-  if (focused) svg.querySelector(`[data-key="${focused}"]`)?.focus({ preventScroll: true });
+  const byKey = (k) => (k ? svg.querySelector(`[data-key="${k}"]`) : null);
+  if (focused?.key) (byKey(focused.key) || byKey(focused.fallbackKey))?.focus({ preventScroll: true });
 }
